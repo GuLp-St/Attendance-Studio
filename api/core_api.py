@@ -1,6 +1,7 @@
 # functions/core_api.py
 import hashlib
 import requests
+from requests.adapters import HTTPAdapter
 import time
 import base64
 import random
@@ -28,7 +29,11 @@ def configure_session(s, username, password):
     """Injects Admin Basic Auth into a requests Session."""
     creds = f"{username}:{password}"
     encoded = base64.b64encode(creds.encode('utf-8')).decode('utf-8')
-    
+
+    adapter = HTTPAdapter(pool_connections=32, pool_maxsize=32)
+    s.mount('https://', adapter)
+    s.mount('http://', adapter)
+
     s.headers.update({
         'Authorization': f'Basic {encoded}',
         'User-Agent': 'Mozilla/5.0',
@@ -52,20 +57,33 @@ def get_active_semester(s):
     except: pass
     return None
 
-def get_group_info(group_id, s):
-    try:
-        r = s.get(f"https://qr.unimas.my/atdcloud/api/class/v1/get/info/ug/{group_id}", timeout=5)
-        if r.status_code == 200 and r.json():
-            d = r.json()[0]
-            return {
-                "id": str(group_id), 
-                "code": d.get("KOD_KURSUS"), 
-                "name": d.get("NAMA_KURSUS_BI"), 
-                "group": d.get("KUMP_KULIAH"), 
-                "semester": d.get("SESI_SEMESTER")
-            }
-    except: pass
-    return None
+def get_group_info_checked(group_id, s, retries=3):
+    """Fetches class group metadata and distinguishes empty vs transient HTTP errors."""
+    url = f"https://qr.unimas.my/atdcloud/api/class/v1/get/info/ug/{group_id}"
+    for attempt in range(retries):
+        try:
+            r = s.get(url, timeout=5)
+            if r.status_code == 200:
+                js = r.json()
+                if js:
+                    d = js[0]
+                    return "found", {
+                        "id": str(group_id),
+                        "code": d.get("KOD_KURSUS"),
+                        "name": d.get("NAMA_KURSUS_BI"),
+                        "group": d.get("KUMP_KULIAH"),
+                        "semester": d.get("SESI_SEMESTER")
+                    }
+                return "empty", None
+        except Exception:
+            pass
+        if attempt < retries - 1:
+            time.sleep(0.15 * (attempt + 1))
+    return "error", None
+
+def get_group_info(group_id, s, retries=2):
+    _, info = get_group_info_checked(group_id, s, retries=retries)
+    return info
 
 def get_students(group_id, s):
     try: return s.get(f"https://qr.unimas.my/atdcloud/api/class/v1/get/student/ug?classId={group_id}", timeout=10).json()

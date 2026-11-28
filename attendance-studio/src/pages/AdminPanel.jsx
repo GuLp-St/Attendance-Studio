@@ -139,14 +139,23 @@ export default function AdminPanel() {
 
   const pendingCount = Object.values(dirty).filter(Boolean).length;
 
-  const triggerSync = async (type) => {
+  const triggerSync = async (type, mode = 'auto') => {
     if (jobRunning[type]) return;
-    if (!await confirm(`Start ${type.toUpperCase()} Sync?`)) return;
+    const label = type === 'class' && mode === 'backfill' ? 'CLASS GAP BACKFILL' : `${type.toUpperCase()} Sync`;
+    if (!await confirm(`Start ${label}?`)) return;
     const endpoint = type === 'class' ? '/admin_sync_class' : type === 'student' ? '/admin_sync_student' : '/admin_sync_activity';
+    const params = new URLSearchParams({ key });
+    if (type === 'class') {
+      params.set('mode', mode);
+      if (dirty.sync_class && formSync.classStart) {
+        params.set('start_id', String(formSync.classStart));
+        setDirty(prev => ({ ...prev, sync_class: false }));
+      }
+    }
     setJobRunning(prev => ({ ...prev, [type]: true }));
     setJobLogs(prev => ({ ...prev, [type]: 'Running...' }));
     try {
-      const res = await fetch(`/api${endpoint}?key=${key}`);
+      const res = await fetch(`/api${endpoint}?${params.toString()}`);
       const text = await res.text();
       setJobLogs(prev => ({ ...prev, [type]: text }));
       setTimeout(() => { const el = logTextRefs.current[type]; if (el) el.scrollTop = el.scrollHeight; }, 50);
@@ -452,11 +461,19 @@ export default function AdminPanel() {
 
           {/* Class Sync */}
           <div style={{ borderTop: '1px solid #333', paddingTop: '15px', marginTop: '5px' }}>
-            <div style={{ fontSize: '0.7rem', color: 'var(--primary)', fontWeight: 'bold', marginBottom: '8px' }}>CLASS SYNC (DISCOVERY)</div>
+            <div style={{ fontSize: '0.7rem', color: 'var(--primary)', fontWeight: 'bold', marginBottom: '4px' }}>CLASS SYNC (DISCOVERY)</div>
+            <div style={{ fontSize: '0.65rem', color: '#888', marginBottom: '8px' }}>
+              DB Range: {data?.course_stats?.min_id ?? '—'} – {data?.course_stats?.max_id ?? '—'} ({data?.course_stats?.count ?? 0} courses) | Backfill Cursor: {data?.config?.class_backfill_id ?? 'Auto'}
+            </div>
             <div className="ctrl-row">
               <input type="number" className="t-input" style={{ flex: 1 }} placeholder="Start ID"
                 value={formSync.classStart} onChange={e => { setFormSync(p => ({ ...p, classStart: e.target.value })); markDirty('sync_class'); }} />
-              <RunBtn type="class" color="var(--primary)" label="RUN" onClick={() => triggerSync('class')} />
+              <RunBtn type="class" color="var(--primary)" label="RUN" onClick={() => triggerSync('class', 'auto')} />
+              <button className="btn admin-run-btn" disabled={jobRunning.class}
+                style={{ borderColor: jobRunning.class ? '#555' : '#0ff', color: jobRunning.class ? '#555' : '#0ff', cursor: jobRunning.class ? 'not-allowed' : 'pointer' }}
+                onClick={() => triggerSync('class', 'backfill')}>
+                BACKFILL
+              </button>
             </div>
             <textarea readOnly ref={el => logTextRefs.current['class'] = el}
               style={{ width: '100%', height: '70px', background: '#000', color: 'var(--primary)', fontFamily: 'monospace', border: '1px solid #333', padding: '5px', fontSize: '0.7rem', boxSizing: 'border-box', resize: 'none' }}

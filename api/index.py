@@ -109,6 +109,7 @@ def get_sys_config():
 
     return {
         "start_id": int(conf.get("last_scanned_id") or 100000),
+        "class_backfill_id": conf.get("class_backfill_id"),
         "scan_limit": int(conf.get("scan_limit") or 5000),
         "student_sync_batch": int(conf.get("student_sync_batch") or 50),
         "current_semester": conf.get("current_semester", ""),
@@ -321,6 +322,64 @@ def verify_and_save_student(m, data, pwd, active_sem):
     """, (m, name, cgpa, prog, pwd, faculty, intake, is_timetableable, get_malaysia_time()))
 
     return True, f"{m}: Valid - CGPA {cgpa} - TT: {is_timetableable}"
+
+_class_backfill_col_ready = False
+
+def _ensure_class_backfill_col():
+    global _class_backfill_col_ready
+    if _class_backfill_col_ready:
+        return
+    try:
+        pg_db.execute("ALTER TABLE system_config ADD COLUMN IF NOT EXISTS class_backfill_id INTEGER")
+        _class_backfill_col_ready = True
+    except Exception:
+        pass
+
+def _scan_course_ids(id_list, req_session, active_sem, max_workers=20):
+    """Scans a batch of class IDs and returns (current_sem_courses, all_found_ids, failed_ids)."""
+    current_sem_courses = []
+    all_found_ids = []
+    failed_ids = []
+    with ThreadPoolExecutor(max_workers=max_workers) as ex:
+        futures = {ex.submit(core_api.get_group_info_checked, j, req_session): j for j in id_list}
+        for f in as_completed(futures):
+            cid = futures[f]
+            try:
+                status, res = f.result()
+            except Exception:
+                status, res = "error", None
+            if status == "found" and res:
+                res_id = int(res['id'])
+                all_found_ids.append(res_id)
+                if not active_sem or res.get('semester') == active_sem:
+                    current_sem_courses.append(res)
+            elif status == "error":
+                failed_ids.append(cid)
+    return current_sem_courses, all_found_ids, failed_ids
+
+def _upsert_discovered_courses(discovered):
+    if not discovered:
+        return
+    deduped = {str(d['id']): d for d in discovered}
+    upsert_sql = """
+    INSERT INTO courses (id, code, name, semester, course_group)
+    VALUES (%s, %s, %s, %s, %s)
+    ON CONFLICT (id) DO UPDATE SET
+        code = EXCLUDED.code, name = EXCLUDED.name,
+        semester = EXCLUDED.semester, course_group = EXCLUDED.course_group
+    """
+    tuples = [(str(d['id']), d['code'], d['name'], d['semester'], d['group']) for d in deduped.values()]
+    pg_db.execute_batch(upsert_sql, tuples)
+
+def _get_course_id_state(active_sem):
+    if active_sem:
+        rows = pg_db.query("SELECT id FROM courses WHERE semester = %s", (active_sem,))
+    else:
+        rows = pg_db.query("SELECT id FROM courses")
+    ids = {int(r['id']) for r in rows if str(r.get('id', '')).isdigit()}
+    if not ids:
+        return ids, None, None
+    return ids, min(ids), max(ids)
 
 # ==========================================
 #  MAIN ROUTE HANDLER
@@ -1299,63 +1358,176 @@ def api_handler(path):
         def log(msg): log_buffer.append(f"[{get_malaysia_time().strftime('%H:%M:%S')}] {msg}")
         try:
             log("Starting Class Discovery...")
+            _ensure_class_backfill_col()
             cfg = get_sys_config()
-            req_session = get_authorized_session() 
+            req_session = get_authorized_session()
             active_sem = core_api.get_active_semester(req_session)
             stored_sem = cfg.get('current_semester')
-            
-            if active_sem and active_sem != stored_sem:
+            mode = args.get('mode', 'auto')
+            explicit_start = int(args['start_id']) if args.get('start_id') and str(args['start_id']).isdigit() else None
+            explicit_end = int(args['end_id']) if args.get('end_id') and str(args['end_id']).isdigit() else None
+
+            new_sem_detected = bool(active_sem and active_sem != stored_sem)
+            if new_sem_detected:
                 log(f"New Semester Detected: {active_sem}. Clearing DB...")
                 pg_db.execute("DELETE FROM students")
                 pg_db.execute("DELETE FROM courses")
-                pg_db.execute("UPDATE system_config SET current_semester = %s WHERE id = 'config'", (active_sem,))
-                
-            curr = cfg['start_id']
-            highest_valid_id = curr
-            last_scanned_id = curr  # tracks progress even if no current-sem courses found
-            discovered = []
-            timed_out = False
-            i = curr
-            
-            log(f"Scanning from {curr} onwards until timeout...")
-            start_time = time.time()
-            while True:
-                if time.time() - start_time > 45: 
-                    timed_out = True
-                    log(f"Timeout reached. Stopped at ID {i}. Scanned {i - curr} IDs this run.")
-                    break
-                end = i + 100
-                last_scanned_id = end  # always advance, even if no results
-                with ThreadPoolExecutor(max_workers=10) as ex:
-                    futures = {ex.submit(core_api.get_group_info, j, req_session): j for j in range(i, end)}
-                    for f in as_completed(futures):
-                        if res := f.result():
-                            res_id = int(res['id'])
-                            if not active_sem or res.get('semester') == active_sem:
-                                discovered.append(res)
-                                if res_id > highest_valid_id: highest_valid_id = res_id
-                i = end
-                                
-            if discovered:
-                upsert_sql = """
-                INSERT INTO courses (id, code, name, semester, course_group)
-                VALUES (%s, %s, %s, %s, %s)
-                ON CONFLICT (id) DO UPDATE SET 
-                    code = EXCLUDED.code, name = EXCLUDED.name, 
-                    semester = EXCLUDED.semester, course_group = EXCLUDED.course_group
-                """
-                tuples = []
-                for d in discovered:
-                    tuples.append((str(d['id']), d['code'], d['name'], d['semester'], d['group']))
-                pg_db.execute_batch(upsert_sql, tuples)
+                pg_db.execute("UPDATE system_config SET current_semester = %s, class_backfill_id = NULL WHERE id = 'config'", (active_sem,))
+                cfg['class_backfill_id'] = None
 
-            # Always advance pointer to where we actually scanned to,
-            # so next run continues forward even if nothing current-sem was found.
-            # Use highest_valid_id if we found something, otherwise use last_scanned_id.
-            next_pointer = highest_valid_id if discovered else last_scanned_id
-            log(f"Pointer advanced to {next_pointer} (discovered {len(discovered)} current-semester courses).")
-            pg_db.execute("UPDATE system_config SET last_scanned_id = %s WHERE id = 'config'", (next_pointer,))
-            save_sync_log("CLASS", "SUCCESS", log_buffer, len(discovered))
+            existing_ids, min_db_id, max_db_id = _get_course_id_state(active_sem)
+            start_time = time.time()
+            total_discovered = 0
+            next_pointer = cfg['start_id']
+
+            # --- PHASE 1: FORWARD FRONTIER SCAN ---
+            if mode != 'backfill':
+                if explicit_start is not None:
+                    curr = explicit_start
+                elif new_sem_detected:
+                    curr = max(1, cfg['start_id'] - 3000)
+                    log(f"Rewinding scan start to {curr} for new semester...")
+                else:
+                    curr = cfg['start_id']
+
+                highest_current_id = None
+                highest_any_id = None
+                forward_failed = []
+                forward_discovered = []
+                consecutive_empty = 0
+                i = curr
+
+                log(f"Forward scan from {curr} (DB max: {max_db_id or 'none'})...")
+                while True:
+                    if time.time() - start_time > 25:
+                        log(f"Forward time budget reached at ID {i}.")
+                        break
+                    if consecutive_empty >= 600:
+                        log(f"Reached {consecutive_empty} consecutive empty IDs at {i}. Stopping forward scan.")
+                        break
+
+                    batch_ids = list(range(i, i + 100))
+                    curr_courses, any_ids, failed = _scan_course_ids(batch_ids, req_session, active_sem, max_workers=20)
+                    forward_discovered.extend(curr_courses)
+                    forward_failed.extend(failed)
+
+                    any_set = set(any_ids)
+                    for cid in batch_ids:
+                        if cid in any_set:
+                            consecutive_empty = 0
+                        else:
+                            consecutive_empty += 1
+
+                    if curr_courses:
+                        batch_max_curr = max(int(c['id']) for c in curr_courses)
+                        if highest_current_id is None or batch_max_curr > highest_current_id:
+                            highest_current_id = batch_max_curr
+                    if any_ids:
+                        batch_max_any = max(any_ids)
+                        if highest_any_id is None or batch_max_any > highest_any_id:
+                            highest_any_id = batch_max_any
+                    i += 100
+
+                # Retry any transiently failed IDs once
+                permanent_failed = []
+                if forward_failed:
+                    log(f"Retrying {len(forward_failed)} failed IDs...")
+                    retry_curr, retry_any, permanent_failed = _scan_course_ids(forward_failed, req_session, active_sem, max_workers=10)
+                    forward_discovered.extend(retry_curr)
+                    if retry_curr:
+                        rmax = max(int(c['id']) for c in retry_curr)
+                        if highest_current_id is None or rmax > highest_current_id:
+                            highest_current_id = rmax
+                    if retry_any:
+                        rmax_any = max(retry_any)
+                        if highest_any_id is None or rmax_any > highest_any_id:
+                            highest_any_id = rmax_any
+
+                if forward_discovered:
+                    _upsert_discovered_courses(forward_discovered)
+                    for d in forward_discovered:
+                        existing_ids.add(int(d['id']))
+                    min_db_id = min(existing_ids) if existing_ids else min_db_id
+                    max_db_id = max(existing_ids) if existing_ids else max_db_id
+                    total_discovered += len(forward_discovered)
+
+                # Compute next pointer without drifting into empty space
+                if highest_current_id is not None:
+                    next_pointer = max(curr, highest_current_id + 1)
+                elif highest_any_id is not None:
+                    next_pointer = max(curr, highest_any_id + 1)
+                elif max_db_id is not None and curr > max_db_id + 1 and explicit_start is None:
+                    # Auto-heal drifted pointer back to the real frontier
+                    next_pointer = max_db_id + 1
+                    log(f"Detected drifted pointer ({curr} > DB max {max_db_id}). Snapping back to {next_pointer}.")
+                else:
+                    # Frontier has no new classes; stay put instead of advancing into empty IDs
+                    next_pointer = curr
+
+                if permanent_failed:
+                    min_fail = min(permanent_failed)
+                    if min_fail < next_pointer:
+                        next_pointer = min_fail
+                    log(f"Warning: {len(permanent_failed)} IDs still failed after retry (holding pointer at {next_pointer}).")
+
+                pg_db.execute("UPDATE system_config SET last_scanned_id = %s WHERE id = 'config'", (next_pointer,))
+                log(f"Forward done: +{len(forward_discovered)} courses | Pointer -> {next_pointer}.")
+
+            # --- PHASE 2: GAP BACKFILL SCAN ---
+            if (mode == 'backfill' or time.time() - start_time < 40) and (min_db_id is not None or explicit_start is not None):
+                if explicit_end is not None:
+                    bf_end = explicit_end
+                elif mode == 'backfill' and max_db_id is not None:
+                    bf_end = max_db_id + 1
+                else:
+                    bf_end = max(next_pointer, (max_db_id or 0) + 1)
+                default_floor = max(1, (min_db_id or cfg['start_id']) - 2000)
+
+                if mode == 'backfill' and explicit_start is not None:
+                    bf_start = explicit_start
+                elif cfg.get('class_backfill_id') is not None:
+                    bf_start = int(cfg['class_backfill_id'])
+                    if bf_start >= bf_end:
+                        bf_start = min_db_id if min_db_id is not None else default_floor
+                else:
+                    bf_start = default_floor
+
+                if bf_start < bf_end:
+                    missing_ids = [j for j in range(bf_start, bf_end) if j not in existing_ids]
+                    log(f"Gap backfill [{bf_start}..{bf_end - 1}]: {len(missing_ids)} unrecorded IDs to check...")
+                    bf_discovered = []
+                    bf_failed = []
+                    next_bf_cursor = bf_end
+
+                    for idx in range(0, len(missing_ids), 100):
+                        if time.time() - start_time > 43:
+                            next_bf_cursor = missing_ids[idx]
+                            break
+                        chunk = missing_ids[idx:idx + 100]
+                        c_found, _, c_failed = _scan_course_ids(chunk, req_session, active_sem, max_workers=20)
+                        if c_found:
+                            _upsert_discovered_courses(c_found)
+                            bf_discovered.extend(c_found)
+                            for d in c_found:
+                                existing_ids.add(int(d['id']))
+                        if c_failed:
+                            bf_failed.extend(c_failed)
+                    else:
+                        # Completed full sweep; wrap back to min_db_id for next cycle
+                        min_db_id = min(existing_ids) if existing_ids else min_db_id
+                        next_bf_cursor = min_db_id if min_db_id is not None else default_floor
+
+                    if bf_failed and time.time() - start_time < 44:
+                        r_found, _, _ = _scan_course_ids(bf_failed, req_session, active_sem, max_workers=10)
+                        if r_found:
+                            _upsert_discovered_courses(r_found)
+                            bf_discovered.extend(r_found)
+
+                    total_discovered += len(bf_discovered)
+                    pg_db.execute("UPDATE system_config SET class_backfill_id = %s WHERE id = 'config'", (next_bf_cursor,))
+                    log(f"Backfill done: +{len(bf_discovered)} courses | Next backfill cursor -> {next_bf_cursor}.")
+
+            save_sync_log("CLASS", "SUCCESS", log_buffer, total_discovered)
             return Response("\n".join(log_buffer), mimetype='text/plain', headers=headers)
         except Exception as e:
             save_sync_log("CLASS", "ERROR", log_buffer + [str(e)], 0)
@@ -1390,8 +1562,8 @@ def api_handler(path):
                         target_courses.append(dict(d))
                         seen_gids.add(d['id'])
             
-            # --- FETCH ALL COURSES, STALEST FIRST (no hard limit; timeout controls actual work done) ---
-            courses_query = pg_db.query("SELECT id, code, name, semester, course_group AS group, last_student_sync FROM courses WHERE semester = %s ORDER BY last_student_sync ASC", (active_sem,))
+            # --- FETCH ALL COURSES, STALEST FIRST (nulls/new courses first; timeout controls actual work done) ---
+            courses_query = pg_db.query("SELECT id, code, name, semester, course_group AS group, last_student_sync FROM courses WHERE semester = %s ORDER BY last_student_sync ASC NULLS FIRST", (active_sem,))
             for c in courses_query:
                 if c['id'] in seen_gids: continue
                 target_courses.append(dict(c))
@@ -1412,7 +1584,7 @@ def api_handler(path):
             
             with ThreadPoolExecutor(max_workers=8) as ex:
                 futures = {}
-                for c in target_courses:
+                for c in target_courses[:120]:
                     if time.time() - start_time > 25: 
                         log(f"Submission paused. {len(futures)} courses queued.")
                         break
@@ -1433,12 +1605,23 @@ def api_handler(path):
 
                         current_matrics = set(m for m, n in current_list)
                         gid = str(c['id'])
-                        
-                        # 1. Bulk Upsert Students (matric, name)
-                        if current_list:
-                            # Split into chunks of 100 to stay safe with SQL limits
-                            for i in range(0, len(current_list), 100):
-                                batch = current_list[i:i+100]
+
+                        # 1. Get Diffs first to avoid redundant DB writes on unchanged courses
+                        old_rec = pg_db.query_one("SELECT enrolled_students FROM courses WHERE id = %s", (gid,))
+                        previous_matrics = set(old_rec['enrolled_students'] if old_rec and old_rec['enrolled_students'] else [])
+
+                        added = list(current_matrics - previous_matrics)
+                        removed = list(previous_matrics - current_matrics)
+
+                        if added or removed:
+                            log(f"  [{c['code']}]: +{len(added)}, -{len(removed)} | {len(current_matrics)} total")
+
+                        # 2. Upsert Students & append group only when needed (new enrollments or force_sync)
+                        if current_list and (added or force_sync):
+                            added_set = set(added)
+                            upsert_targets = current_list if force_sync else [(m, n) for m, n in current_list if m in added_set]
+                            for i in range(0, len(upsert_targets), 100):
+                                batch = upsert_targets[i:i+100]
                                 placeholders = ", ".join(["(%s, %s)"] * len(batch))
                                 params = []
                                 for m, n in batch: params.extend([m, n])
@@ -1449,19 +1632,9 @@ def api_handler(path):
                                         name = CASE WHEN EXCLUDED.name != 'Unknown' THEN EXCLUDED.name ELSE students.name END
                                 """, tuple(params))
 
-                        # 2. Get Diffs
-                        old_rec = pg_db.query_one("SELECT enrolled_students FROM courses WHERE id = %s", (gid,))
-                        previous_matrics = set(old_rec['enrolled_students'] if old_rec and old_rec['enrolled_students'] else [])
-                        
-                        added = list(current_matrics - previous_matrics)
-                        removed = list(previous_matrics - current_matrics)
-                        
-                        if added or removed:
-                            log(f"  [{c['code']}]: +{len(added)}, -{len(removed)} | {len(current_matrics)} total")
-                            
-                        # FORCE HEAL: Always ensure current students have the group in their array
-                        if current_matrics:
-                            pg_db.execute("UPDATE students SET groups = array_append(COALESCE(groups, '{}'), %s) WHERE matric = ANY(%s) AND NOT (%s = ANY(COALESCE(groups, '{}')))", (gid, list(current_matrics), gid))
+                        if current_matrics and (added or force_sync):
+                            append_targets = list(current_matrics) if force_sync else added
+                            pg_db.execute("UPDATE students SET groups = array_append(COALESCE(groups, '{}'), %s) WHERE matric = ANY(%s) AND NOT (%s = ANY(COALESCE(groups, '{}')))", (gid, append_targets, gid))
 
                         # Remove group from students who dropped
                         if removed:
@@ -1763,18 +1936,29 @@ def api_handler(path):
                     auto_accounts.append({"matric": s['matric'], "password": s['password']})
                 auto_accounts.sort(key=lambda x: int(x['matric']) if str(x['matric']).isdigit() else 0, reverse=True)
 
-                # Also include current job running states
+                # Also include current job running states and DB course range
                 job_running = {t: _job_status[t]['running'] for t in _JOB_TYPES}
+                _, min_cid, max_cid = _get_course_id_state(cfg.get('current_semester'))
+                c_count_row = pg_db.query_one("SELECT COUNT(*) as cnt FROM courses WHERE semester = %s", (cfg.get('current_semester'),)) if cfg.get('current_semester') else pg_db.query_one("SELECT COUNT(*) as cnt FROM courses")
+                course_stats = {
+                    "min_id": min_cid,
+                    "max_id": max_cid,
+                    "count": c_count_row['cnt'] if c_count_row else 0,
+                }
 
                 return Response(json.dumps({
                     "config": cfg, "logs": logs, "system_logs": system_logs,
                     "jobs": jobs, "banned_ips": banned, "ip_meta": ip_meta,
-                    "auto_accounts": auto_accounts, "job_running": job_running
+                    "auto_accounts": auto_accounts, "job_running": job_running,
+                    "course_stats": course_stats
                 }, default=json_serial), headers=headers)
             
             elif req_type == 'save_settings':
                 fields, values = [], []
                 if data.get('last_scanned') is not None: fields.append('last_scanned_id = %s'); values.append(int(data['last_scanned']))
+                if data.get('class_backfill_id') is not None:
+                    _ensure_class_backfill_col()
+                    fields.append('class_backfill_id = %s'); values.append(int(data['class_backfill_id']))
                 if data.get('act_start_id') is not None: fields.append('act_last_scanned_id = %s'); values.append(int(data['act_start_id']))
                 if data.get('act_months'): fields.append('act_time_threshold = %s'); values.append(int(data['act_months']))
                 if 'priority_courses' in data: fields.append('priority_courses = %s'); values.append(data['priority_courses'])
