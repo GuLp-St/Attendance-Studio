@@ -924,12 +924,19 @@ def staff_timetable():
                         })
 
         # Fallback: merge courses taught by this staff from local courses cache
+        courses_taught = []
         try:
             db_courses = pg_db.query(
                 "SELECT id, code, name, course_group, timetable FROM courses WHERE lecturers @> %s::jsonb",
                 (json.dumps([{"staff_no": str(staff_no)}]),),
             )
             for c in db_courses:
+                courses_taught.append({
+                    "gid": str(c.get("id") or ""),
+                    "code": c.get("code") or "",
+                    "name": c.get("name") or "",
+                    "group": c.get("course_group") or "",
+                })
                 for tt in (_parse_json_field(c.get("timetable"), []) or []):
                     day = (tt.get("day") or "").upper()
                     if not day:
@@ -949,10 +956,27 @@ def staff_timetable():
         return json_resp({
             "staff_no": staff_no,
             "info": info,
+            "courses": courses_taught,
             "timetable": core_api.consolidate_timetable(slots),
         })
     except Exception as e:
         return json_resp({"error": str(e)}, 500)
+
+
+@student_bp.route("/health", methods=["GET"])
+def health():
+    """System status and DB connectivity check."""
+    try:
+        cfg = get_sys_config()
+        c_cnt = pg_db.query_one("SELECT COUNT(*) AS cnt FROM courses")
+        return json_resp({
+            "ok": True,
+            "semester": cfg.get("current_semester"),
+            "courses_cached": c_cnt["cnt"] if c_cnt else 0,
+            "server_time": get_malaysia_time().isoformat(),
+        })
+    except Exception as e:
+        return json_resp({"ok": False, "error": str(e)}, 500)
 
 
 @student_bp.route("/staff_directory", methods=["GET"])

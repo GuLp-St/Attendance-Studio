@@ -183,6 +183,7 @@ export default function DirectoryView({ user, onOpenStaff }) {
     const [detailsLoading, setDetailsLoading] = useState(false);
     const [biodataCache, setBiodataCache] = useState({});
     const [detailsData, setDetailsData] = useState({});
+    const [sharedCache, setSharedCache] = useState({});
     const [expandedRow, setExpandedRow] = useState(null);
     const [detailMode, setDetailMode] = useState('academic'); // academic | raw
     const [intakeYear, setIntakeYear] = useState('');
@@ -391,6 +392,12 @@ export default function DirectoryView({ user, onOpenStaff }) {
         setExpandedRow(item.m);
         setTestPwd(''); setTestErr('');
 
+        if (user?.matric && String(item.m) !== String(user.matric) && dirMode === 'students' && !sharedCache[item.m]) {
+            api.get(`/tools/shared_classes?me=${encodeURIComponent(user.matric)}&other=${encodeURIComponent(item.m)}`)
+                .then(res => { if (Array.isArray(res)) setSharedCache(prev => ({ ...prev, [item.m]: res })); })
+                .catch(() => {});
+        }
+
         // Stage 1: Instant biodata + QR logs (<1.5s)
         if (!biodataCache[item.m] && !detailsData[item.m]) {
             api.get(`/academics?matric=${item.m}&mode=fast`).then(fastRes => {
@@ -457,6 +464,21 @@ export default function DirectoryView({ user, onOpenStaff }) {
     const renderDetails = (item) => {
         const m = item.m;
         const d = detailsData[m];
+        const shared = sharedCache[m];
+        const sharedBanner = Array.isArray(shared) && shared.length > 0 ? (
+            <div style={{ margin: '0 0 10px', padding: '8px 10px', borderRadius: '5px', border: '1px solid rgba(0,255,0,0.3)', background: 'rgba(0,255,0,0.04)', textAlign: 'left' }}>
+                <div style={{ fontSize: '0.64rem', fontWeight: 'bold', color: '#0f0', marginBottom: '4px', letterSpacing: '0.8px' }}>
+                    SHARED CLASSES WITH YOU ({shared.length})
+                </div>
+                <div style={{ display: 'flex', flexWrap: 'wrap', gap: '5px' }}>
+                    {shared.map(sc => (
+                        <span key={sc.gid} style={{ fontSize: '0.62rem', padding: '2px 7px', borderRadius: '3px', border: '1px solid rgba(0,255,0,0.35)', color: '#fff', background: 'rgba(0,0,0,0.4)' }}>
+                            {sc.code} {sc.group}
+                        </span>
+                    ))}
+                </div>
+            </div>
+        ) : null;
         const portalUnlocked = Boolean(d && !d._fast_only && !d.needs_password && (d.result_summary?.length || d.courses_taken?.length || d.biodata?.noKadPengenalan || d.advisor));
         if (!portalUnlocked) {
             const bio = d?.biodata || biodataCache[m];
@@ -465,6 +487,7 @@ export default function DirectoryView({ user, onOpenStaff }) {
             const tryingDefault = detailsLoading;
             return (
                 <div style={{ padding: '15px', background: 'rgba(0,0,0,0.3)', borderTop: '1px solid var(--grid-line)', textAlign: 'center' }}>
+                    {sharedBanner}
                     <div style={{ color: dirMode === 'archive' ? 'var(--accent)' : 'var(--primary)', marginBottom: '8px', fontSize: '0.8rem', letterSpacing: '1px' }}>
                         {tryingDefault
                             ? 'TRYING AUTO-UNLOCK (Unimas!+IC)...'
@@ -522,6 +545,7 @@ export default function DirectoryView({ user, onOpenStaff }) {
         const isPortalSyncing = Boolean(d._fast_only && detailsLoading);
         return (
             <div style={{ padding: '14px 12px', background: 'rgba(0,0,0,0.35)', borderTop: '1px solid var(--grid-line)' }}>
+                {sharedBanner}
                 <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '6px', marginBottom: '10px' }}>
                     <button
                         className="btn"

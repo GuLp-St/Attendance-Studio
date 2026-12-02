@@ -225,3 +225,91 @@ def tools_action():
         return json_resp({"status": status, "response": resp, "success": is_success})
     except Exception as e:
         return json_resp({"error": str(e)}, 500)
+
+
+@tools_bp.route("/tools/faculty_courses", methods=["GET"])
+def tools_faculty_courses():
+    """Returns courses offered in a faculty (or across all faculties) with group & enrollment counts."""
+    fac = request.args.get("faculty", "").strip()
+    try:
+        sem = get_sys_config().get("current_semester") or ""
+        params = []
+        where = []
+        if sem:
+            where.append("semester = %s")
+            params.append(sem)
+        if fac:
+            where.append("faculty = %s")
+            params.append(fac)
+        where_sql = ("WHERE " + " AND ".join(where)) if where else ""
+        rows = pg_db.query(
+            f"""
+            SELECT code,
+                   MAX(name) AS name,
+                   MAX(faculty) AS faculty,
+                   MIN(id) AS first_gid,
+                   COUNT(*) AS group_count,
+                   SUM(COALESCE(array_length(enrolled_students, 1), 0)) AS total_students
+            FROM courses
+            {where_sql}
+            GROUP BY code
+            ORDER BY code
+            """,
+            tuple(params),
+        )
+        fac_rows = pg_db.query(
+            "SELECT DISTINCT faculty FROM courses WHERE faculty IS NOT NULL AND faculty != '' ORDER BY faculty"
+        )
+        fac_opts = [
+            {"code": r["faculty"], "label": core_api.get_faculty_label(r["faculty"])}
+            for r in fac_rows
+        ]
+        courses = [
+            {
+                "code": r["code"],
+                "name": r["name"] or "",
+                "faculty": r["faculty"] or "",
+                "faculty_label": core_api.get_faculty_label(r["faculty"]),
+                "first_gid": str(r["first_gid"]),
+                "group_count": int(r["group_count"] or 0),
+                "total_students": int(r["total_students"] or 0),
+            }
+            for r in rows
+        ]
+        return json_resp({"faculty_options": fac_opts, "courses": courses})
+    except Exception as e:
+        return json_resp({"error": str(e)}, 500)
+
+
+@tools_bp.route("/tools/shared_classes", methods=["GET"])
+def tools_shared_classes():
+    """Finds courses/groups shared between two matric numbers."""
+    me = request.args.get("me", "").strip()
+    other = request.args.get("other", "").strip()
+    if not me or not other:
+        return json_resp([])
+    try:
+        # Intersect students.groups arrays first, fallback to courses.enrolled_students overlap
+        s_rows = pg_db.query("SELECT matric, groups FROM students WHERE matric IN (%s, %s)", (me, other))
+        by_m = {str(r["matric"]): {str(g) for g in (r.get("groups") or [])} for r in s_rows}
+        shared_gids = list(by_m.get(me, set()) & by_m.get(other, set()))
+
+        if shared_gids:
+            docs = pg_db.query("SELECT id, code, name, course_group, timetable FROM courses WHERE id = ANY(%s) ORDER BY code", (shared_gids,))
+        else:
+            docs = pg_db.query(
+                "SELECT id, code, name, course_group, timetable FROM courses WHERE %s = ANY(enrolled_students) AND %s = ANY(enrolled_students) ORDER BY code",
+                (me, other),
+            )
+        return json_resp([
+            {
+                "gid": str(d["id"]),
+                "code": d.get("code") or "",
+                "name": d.get("name") or "",
+                "group": d.get("course_group") or "",
+                "timetable": _parse_json_field(d.get("timetable"), []),
+            }
+            for d in docs
+        ])
+    except Exception as e:
+        return json_resp({"error": str(e)}, 500)

@@ -70,6 +70,23 @@ export default function StaffTimetableModal({ staff, onClose }) {
                                 {(info.designation || info.jawatan) && (
                                     <span>Role: {info.designation || info.jawatan}</span>
                                 )}
+                                {info.phones && (
+                                    <span>Tel: {info.phones}</span>
+                                )}
+                                {info.qualification && (
+                                    <span style={{ color: '#888', fontSize: '0.66rem', marginTop: '2px' }}>
+                                        Qual: {info.qualification}
+                                    </span>
+                                )}
+                            </div>
+                        )}
+                        {Array.isArray(data?.courses) && data.courses.length > 0 && (
+                            <div style={{ display: 'flex', flexWrap: 'wrap', gap: '4px', marginTop: '6px' }}>
+                                {data.courses.map((c, idx) => (
+                                    <span key={idx} style={{ fontSize: '0.58rem', padding: '1px 6px', borderRadius: '3px', border: '1px solid rgba(0,255,0,0.35)', color: '#0f0' }}>
+                                        {c.code} {c.group}
+                                    </span>
+                                ))}
                             </div>
                         )}
                     </div>

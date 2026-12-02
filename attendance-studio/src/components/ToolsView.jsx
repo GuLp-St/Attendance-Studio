@@ -46,6 +46,55 @@ export default function ToolsView({ user, isVisible, onDeepNavChange, onUpdateAu
     const [roomDay, setRoomDay] = useState('');
     const [roomTime, setRoomTime] = useState('');
 
+    // Faculty Browser & Draft Timetable Plan state
+    const [facultyOptions, setFacultyOptions] = useState([]);
+    const [browseFaculty, setBrowseFaculty] = useState('');
+    const [facultyCourses, setFacultyCourses] = useState([]);
+    const [facultyLoading, setFacultyLoading] = useState(false);
+    const [draftPlan, setDraftPlan] = useState(() => {
+        try { return JSON.parse(localStorage.getItem('atd_draft_plan') || '[]'); } catch { return []; }
+    });
+
+    const saveDraftPlan = (next) => {
+        setDraftPlan(next);
+        try { localStorage.setItem('atd_draft_plan', JSON.stringify(next)); } catch {}
+    };
+
+    const toggleDraftGroup = (g) => {
+        const gid = String(g.id || g.gid);
+        const exists = draftPlan.some(x => String(x.id) === gid);
+        if (exists) {
+            saveDraftPlan(draftPlan.filter(x => String(x.id) !== gid));
+            showToast(`Removed ${g.code} ${g.group} from Draft`, 'info');
+        } else {
+            saveDraftPlan([...draftPlan, {
+                id: gid,
+                code: g.code || '',
+                name: g.name || '',
+                group: g.group || g.course_group || '',
+                timetable: Array.isArray(g.timetable) ? g.timetable : [],
+                lecturers: Array.isArray(g.lecturers) ? g.lecturers : [],
+            }]);
+            showToast(`Added ${g.code} ${g.group} to Draft Plan`, 'success');
+        }
+    };
+
+    const loadFacultyCourses = async (facCode = browseFaculty) => {
+        setFacultyLoading(true);
+        try {
+            const q = facCode ? `/tools/faculty_courses?faculty=${encodeURIComponent(facCode)}` : '/tools/faculty_courses';
+            const res = await api.get(q);
+            if (res && !res.error) {
+                if (Array.isArray(res.faculty_options) && res.faculty_options.length) setFacultyOptions(res.faculty_options);
+                setFacultyCourses(Array.isArray(res.courses) ? res.courses : []);
+            }
+        } catch (e) {
+            showToast('Failed to load faculty courses', 'error');
+        } finally {
+            setFacultyLoading(false);
+        }
+    };
+
     const parseMin = (tStr) => {
         if (!tStr) return -1;
         const m = String(tStr).match(/(\d+):(\d+)\s*(AM|PM)/i);
@@ -58,15 +107,23 @@ export default function ToolsView({ user, isVisible, onDeepNavChange, onUpdateAu
         return h * 60 + min;
     };
 
-    const findClashes = (candidateSlots, candidateGid) => {
-        if (!Array.isArray(candidateSlots) || !Array.isArray(user?.timetable)) return [];
+    const findClashes = (candidateSlots, candidateGid, includeDraft = true) => {
+        if (!Array.isArray(candidateSlots)) return [];
+        const pool = [];
+        (user?.timetable || []).forEach(ut => pool.push({ ...ut, src: '' }));
+        if (includeDraft) {
+            draftPlan.forEach(dg => {
+                if (String(dg.id) === String(candidateGid)) return;
+                (dg.timetable || []).forEach(dt => pool.push({ ...dt, gid: dg.id, code: `${dg.code}[Draft]` }));
+            });
+        }
         const clashes = [];
         for (const cs of candidateSlots) {
             const cDay = (cs.day || '').toUpperCase();
             const csMin = parseMin(cs.start);
             const ceMin = parseMin(cs.end);
             if (!cDay || csMin < 0 || ceMin < 0) continue;
-            for (const ut of user.timetable) {
+            for (const ut of pool) {
                 if (String(ut.gid) === String(candidateGid)) continue;
                 if ((ut.day || '').toUpperCase() !== cDay) continue;
                 const usMin = parseMin(ut.start);
@@ -125,7 +182,7 @@ export default function ToolsView({ user, isVisible, onDeepNavChange, onUpdateAu
         let next = 'search';
         if (cur === 'roster' || cur === 'session') next = 'hub';
         else if (cur === 'hub') next = groupList ? 'groups' : 'search';
-        else if (cur === 'groups' || cur === 'rooms') next = 'search';
+        else if (cur === 'groups' || cur === 'rooms' || cur === 'browse' || cur === 'draft') next = 'search';
         
         viewRef.current = next;
         setView(next);
@@ -478,6 +535,40 @@ export default function ToolsView({ user, isVisible, onDeepNavChange, onUpdateAu
                             )}
                         
                         {/* Registered courses list */}
+                        {/* CourseHub Utility Actions */}
+                        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '8px', marginTop: '14px' }}>
+                            <button
+                                className="btn"
+                                onClick={() => {
+                                    setViewWithNavigation('browse');
+                                    loadFacultyCourses();
+                                }}
+                                style={{
+                                    borderColor: '#0f0',
+                                    color: '#0f0',
+                                    padding: '9px 8px',
+                                    fontSize: '0.68rem',
+                                    fontWeight: 'bold',
+                                    background: 'rgba(0, 255, 0, 0.04)'
+                                }}
+                            >
+                                📚 BROWSE FACULTY
+                            </button>
+                            <button
+                                className="btn"
+                                onClick={() => setViewWithNavigation('draft')}
+                                style={{
+                                    borderColor: 'var(--accent)',
+                                    color: 'var(--accent)',
+                                    padding: '9px 8px',
+                                    fontSize: '0.68rem',
+                                    fontWeight: 'bold',
+                                    background: 'rgba(255, 158, 0, 0.05)'
+                                }}
+                            >
+                                🗓 DRAFT PLAN ({draftPlan.length})
+                            </button>
+                        </div>
                         <button
                             className="btn"
                             onClick={() => {
@@ -486,11 +577,11 @@ export default function ToolsView({ user, isVisible, onDeepNavChange, onUpdateAu
                             }}
                             style={{
                                 width: '100%',
-                                marginTop: '14px',
+                                marginTop: '8px',
                                 borderColor: 'var(--primary)',
                                 color: 'var(--primary)',
                                 padding: '9px 12px',
-                                fontSize: '0.74rem',
+                                fontSize: '0.72rem',
                                 fontWeight: 'bold',
                                 background: 'rgba(0, 243, 255, 0.05)'
                             }}
@@ -534,11 +625,21 @@ export default function ToolsView({ user, isVisible, onDeepNavChange, onUpdateAu
                     {!groupList ? <><Skeleton/><Skeleton/></> : groupList.length === 0 ? <div style={{textAlign:'center', color: '#888'}}>NO GROUPS</div> : 
                         groupList.map(g => {
                             const clashes = findClashes(g.timetable, g.id);
+                            const inDraft = draftPlan.some(x => String(x.id) === String(g.id));
                             return (
-                            <div key={g.id} className="course-card" style={{padding: '10px 12px', marginBottom:'8px', display:'block', minHeight: 'auto', borderColor: clashes.length ? 'rgba(255, 85, 85, 0.5)' : 'var(--grid-line)'}} onClick={() => selectGroup(g)}>
-                                <div style={{display:'flex', justifyContent:'space-between'}}>
+                            <div key={g.id} className="course-card" style={{padding: '10px 12px', marginBottom:'8px', display:'block', minHeight: 'auto', borderColor: clashes.length ? 'rgba(255, 85, 85, 0.5)' : inDraft ? 'var(--accent)' : 'var(--grid-line)'}} onClick={() => selectGroup(g)}>
+                                <div style={{display:'flex', justifyContent:'space-between', alignItems: 'center', gap: '8px'}}>
                                     <span className="cc-code" style={{color:'#fff', marginBottom:0}}>{g.code} {g.group}</span>
-                                    <span style={{color:'var(--accent)', fontSize:'0.75rem'}}>ID: {g.id}</span>
+                                    <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+                                        <button
+                                            className="btn"
+                                            onClick={(e) => { e.stopPropagation(); toggleDraftGroup(g); }}
+                                            style={{ padding: '2px 7px', fontSize: '0.58rem', borderColor: inDraft ? 'var(--accent)' : '#555', color: inDraft ? 'var(--accent)' : '#aaa' }}
+                                        >
+                                            {inDraft ? '✓ DRAFTED' : '+ DRAFT'}
+                                        </button>
+                                        <span style={{color:'var(--accent)', fontSize:'0.72rem'}}>ID: {g.id}</span>
+                                    </div>
                                 </div>
                                 <div className="cc-group" style={{ display: 'flex', justifyContent: 'space-between', marginTop: '3px' }}>
                                     <span style={{fontSize: '0.7rem'}}>{g.name}</span>
@@ -595,19 +696,27 @@ export default function ToolsView({ user, isVisible, onDeepNavChange, onUpdateAu
                         </div>
                         
                         {!showSelfPrompt ? (
-                            <div style={{display:'flex', gap:'10px', justifyContent:'center'}}>
+                            <div style={{display:'flex', gap:'8px', justifyContent:'center', flexWrap: 'wrap'}}>
                                 {isUserEnrolled ? (
                                     <button className="btn" disabled={actionLoading} style={{borderColor:'#f00', color:'#f00', padding: '8px 16px', opacity: actionLoading ? 0.5 : 1}} onClick={()=>handleSelfAction('DROP')}>
                                         {actionLoading ? 'PROCESSING...' : 'DROP SELF'}
                                     </button>
                                 ) : (
                                     <>
-                                        <button className="btn" disabled={actionLoading} style={{borderColor:'#0f0', color:'#0f0', padding: '8px 16px', opacity: actionLoading ? 0.5 : 1}} onClick={()=>handleSelfAction('ADD')}>
+                                        <button className="btn" disabled={actionLoading} style={{borderColor:'#0f0', color:'#0f0', padding: '8px 14px', opacity: actionLoading ? 0.5 : 1}} onClick={()=>handleSelfAction('ADD')}>
                                             {actionLoading ? 'PROCESSING...' : 'REGISTER SELF'}
                                         </button>
-                                        <button className="btn" disabled={actionLoading} style={{borderColor: isAutoRegActive ? '#f00' : 'var(--primary)', color: isAutoRegActive ? '#f00' : 'var(--primary)', padding: '8px 16px', opacity: actionLoading ? 0.5 : 1}} onClick={toggleAutoRegister}>
+                                        <button className="btn" disabled={actionLoading} style={{borderColor: isAutoRegActive ? '#f00' : 'var(--primary)', color: isAutoRegActive ? '#f00' : 'var(--primary)', padding: '8px 14px', opacity: actionLoading ? 0.5 : 1}} onClick={toggleAutoRegister}>
                                             {isAutoRegActive ? 'DEACTIVATE' : 'AUTO REG'}
                                         </button>
+                                        {(() => {
+                                            const inDraft = draftPlan.some(x => String(x.id) === String(activeGroup.id));
+                                            return (
+                                                <button className="btn" onClick={() => toggleDraftGroup(activeGroup)} style={{ borderColor: inDraft ? 'var(--accent)' : '#666', color: inDraft ? 'var(--accent)' : '#aaa', padding: '8px 12px', fontSize: '0.68rem' }}>
+                                                    {inDraft ? '✓ IN DRAFT' : '+ DRAFT'}
+                                                </button>
+                                            );
+                                        })()}
                                     </>
                                 )}
                             </div>
@@ -791,6 +900,112 @@ export default function ToolsView({ user, isVisible, onDeepNavChange, onUpdateAu
                     )}
                 </div>
             )}
+            {view === 'browse' && (
+                <div style={{ width: '100%', maxWidth: '450px' }}>
+                    <div style={{ color: '#0f0', fontWeight: 'bold', fontSize: '0.9rem', textAlign: 'center', marginBottom: '10px' }}>
+                        BROWSE COURSES BY FACULTY
+                    </div>
+                    <select
+                        className="t-input"
+                        value={browseFaculty}
+                        onChange={e => { setBrowseFaculty(e.target.value); loadFacultyCourses(e.target.value); }}
+                        style={{ width: '100%', padding: '8px', background: '#111', color: '#fff', fontSize: '0.75rem', marginBottom: '12px' }}
+                    >
+                        <option value="">All Faculties ({facultyCourses.length} courses)</option>
+                        {facultyOptions.map(f => <option key={f.code} value={f.code}>{f.label}</option>)}
+                    </select>
+                    {facultyLoading ? (
+                        <><Skeleton type="session-row" /><Skeleton type="session-row" /></>
+                    ) : facultyCourses.length === 0 ? (
+                        <div style={{ textAlign: 'center', color: '#777', fontSize: '0.8rem', padding: '20px' }}>NO COURSES FOUND</div>
+                    ) : (
+                        <div style={{ maxHeight: '62vh', overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: '6px' }}>
+                            {facultyCourses.map(c => (
+                                <div
+                                    key={c.code}
+                                    className="course-card"
+                                    style={{ padding: '10px 12px', display: 'block', minHeight: 'auto', borderColor: 'var(--grid-line)' }}
+                                    onClick={() => selectSearchItem({ m: c.code, t: 'c', n: `${c.code} ${c.name}` })}
+                                >
+                                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                                        <span style={{ color: '#fff', fontWeight: 'bold', fontSize: '0.84rem' }}>{c.code}</span>
+                                        <span style={{ color: '#0f0', fontSize: '0.68rem' }}>{c.group_count} group{c.group_count > 1 ? 's' : ''} • {c.total_students} std</span>
+                                    </div>
+                                    <div style={{ fontSize: '0.72rem', color: '#aaa', marginTop: '3px' }}>{c.name}</div>
+                                    <div style={{ fontSize: '0.58rem', color: '#666', marginTop: '2px' }}>{c.faculty_label}</div>
+                                </div>
+                            ))}
+                        </div>
+                    )}
+                </div>
+            )}
+
+            {view === 'draft' && (
+                <div style={{ width: '100%', maxWidth: '450px' }}>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '10px' }}>
+                        <span style={{ color: 'var(--accent)', fontWeight: 'bold', fontSize: '0.9rem' }}>DRAFT TIMETABLE PLAN ({draftPlan.length})</span>
+                        {draftPlan.length > 0 && (
+                            <button className="btn" onClick={() => saveDraftPlan([])} style={{ padding: '4px 8px', fontSize: '0.6rem', borderColor: '#f55', color: '#f55' }}>
+                                CLEAR
+                            </button>
+                        )}
+                    </div>
+                    {draftPlan.length === 0 ? (
+                        <div style={{ textAlign: 'center', color: '#777', fontSize: '0.78rem', padding: '24px', border: '1px dashed var(--grid-line)', borderRadius: '6px' }}>
+                            Open any course group and tap &ldquo;+ DRAFT&rdquo; to build &amp; check a clash-free semester plan.
+                        </div>
+                    ) : (
+                        <>
+                            <div style={{ display: 'flex', flexDirection: 'column', gap: '8px', maxHeight: '52vh', overflowY: 'auto', marginBottom: '12px' }}>
+                                {draftPlan.map(g => {
+                                    const clashes = findClashes(g.timetable, g.id, true);
+                                    return (
+                                        <div key={g.id} style={{ padding: '10px', border: `1px solid ${clashes.length ? '#f55' : 'var(--accent)'}`, borderRadius: '5px', background: 'rgba(255,255,255,0.02)' }}>
+                                            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                                                <span style={{ fontWeight: 'bold', color: '#fff', fontSize: '0.84rem' }}>{g.code} {g.group}</span>
+                                                <button className="btn" onClick={() => toggleDraftGroup(g)} style={{ padding: '2px 7px', fontSize: '0.58rem', borderColor: '#f55', color: '#f55' }}>REMOVE</button>
+                                            </div>
+                                            <div style={{ fontSize: '0.7rem', color: '#aaa', marginTop: '2px' }}>{g.name}</div>
+                                            {g.timetable?.length > 0 && (
+                                                <div style={{ fontSize: '0.62rem', color: 'var(--primary)', marginTop: '4px' }}>
+                                                    {g.timetable.map(s => `${s.day} ${s.start}-${s.end}`).join(' • ')}
+                                                </div>
+                                            )}
+                                            {clashes.length > 0 && (
+                                                <div style={{ fontSize: '0.64rem', color: '#f55', fontWeight: 'bold', marginTop: '4px' }}>
+                                                    ⚠ CLASH: {clashes.join(', ')}
+                                                </div>
+                                            )}
+                                        </div>
+                                    );
+                                })}
+                            </div>
+                            <button
+                                className="btn"
+                                disabled={actionLoading}
+                                style={{ width: '100%', padding: '10px', borderColor: '#0f0', color: '#0f0', fontWeight: 'bold', fontSize: '0.72rem' }}
+                                onClick={async () => {
+                                    setActionLoading(true);
+                                    let queued = 0;
+                                    for (const g of draftPlan) {
+                                        if (localUserGroups.includes(String(g.id)) || localAutoReg.includes(String(g.id))) continue;
+                                        try {
+                                            await api.post('/action', { type: 'start_auto_register', matric: user.matric, gid: g.id });
+                                            if (onUpdateAutoReg) onUpdateAutoReg(g.id, true, { gid: String(g.id), code: g.code, name: g.name, group: g.group });
+                                            queued++;
+                                        } catch {}
+                                    }
+                                    setActionLoading(false);
+                                    showToast(`Queued ${queued} course(s) for Auto-Register`, 'success');
+                                }}
+                            >
+                                {actionLoading ? 'QUEUING...' : 'AUTO-REGISTER ALL DRAFTED COURSES'}
+                            </button>
+                        </>
+                    )}
+                </div>
+            )}
+
             {view === 'rooms' && (
                 <div style={{ width: '100%', maxWidth: '450px' }}>
                     <div style={{ color: 'var(--primary)', fontWeight: 'bold', fontSize: '0.9rem', textAlign: 'center', marginBottom: '10px' }}>

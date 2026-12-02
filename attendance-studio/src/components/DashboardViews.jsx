@@ -17,10 +17,10 @@ const parseTime = t => {
 
 export const getStats = (sessions) => {
     // 1. Loading State (Start at 0% for animation)
-    if (!sessions) return { text: 'CALC...', class: 'stat-loading', percent: 0, barColor: '#333', present: 0, total: 0 };
+    if (!sessions) return { text: 'CALC...', class: 'stat-loading', percent: 0, barColor: '#333', present: 0, total: 0, marginLabel: '' };
     
     // 2. No Data State
-    if (sessions.length === 0) return { text: 'COMING SOON', class: 'stat-coming-soon', percent: 0, barColor: 'transparent', present: 0, total: 0 };
+    if (sessions.length === 0) return { text: 'COMING SOON', class: 'stat-coming-soon', percent: 0, barColor: 'transparent', present: 0, total: 0, marginLabel: '' };
 
     // 3. Calculation
     // Count Present, Exempt, and Completed as "Good"
@@ -30,21 +30,29 @@ export const getStats = (sessions) => {
         s.status.includes('Completed')
     ).length;
     
-    const percent = Math.round((present / sessions.length) * 100);
+    const total = sessions.length;
+    const percent = Math.round((present / total) * 100);
     
-    // 4. Color Logic
+    // 4. Color & UNIMAS 80% margin logic
     let colorClass = 'stat-danger';
-    let barColor = '#f00'; // Default Red
+    let barColor = '#f00';
+    let marginLabel = '';
 
     if (percent >= 80) { 
         colorClass = 'stat-good'; 
-        barColor = '#0f0'; 
-    } else if (percent >= 70) { 
-        colorClass = 'stat-warn'; 
-        barColor = 'var(--accent)'; 
+        barColor = '#0f0';
+        const skipsLeft = Math.floor(present / 0.8 - total);
+        marginLabel = skipsLeft > 0 ? `${skipsLeft} skip${skipsLeft > 1 ? 's' : ''} buffer` : 'On 80% limit';
+    } else {
+        if (percent >= 70) { 
+            colorClass = 'stat-warn'; 
+            barColor = 'var(--accent)'; 
+        }
+        const needed = Math.ceil((0.8 * total - present) / 0.2);
+        if (needed > 0) marginLabel = `Need ${needed} present for 80%`;
     }
 
-    return { text: `${percent}%`, class: colorClass, percent, barColor, present, total: sessions.length };
+    return { text: `${percent}%`, class: colorClass, percent, barColor, present, total, marginLabel };
 };
 
 // ============================================================================
@@ -159,10 +167,15 @@ export const ExpandedProgress = ({ stat, animKey, isFirstExpand, statContent, c,
                 
                 {/* Progress */}
                 <div style={{ flex: 1 }}>
-                    <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 'clamp(0.6rem, 1.2vh, 0.75rem)', marginBottom: '4px' }}>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 'clamp(0.6rem, 1.2vh, 0.75rem)', marginBottom: '4px', gap: '8px' }}>
                         <span style={{ color: '#ccc' }}>PROGRESS</span>
-                        <span style={{ color: stat.barColor, fontWeight: 'bold' }}>
+                        <span style={{ color: stat.barColor, fontWeight: 'bold', textAlign: 'right' }}>
                             {statContent} <span style={{fontSize:'0.6rem', color:'#888', marginLeft:'3px'}}>{stat.present}/{stat.total}</span>
+                            {stat.marginLabel && (
+                                <span style={{ fontSize: '0.58rem', color: stat.percent >= 80 ? '#0f0' : 'var(--accent)', marginLeft: '6px', opacity: 0.9 }}>
+                                    ({stat.marginLabel})
+                                </span>
+                            )}
                         </span>
                     </div>
                     <div style={{ height: '4px', width: '100%', background: 'rgba(255,255,255,0.05)', borderRadius: '2px', overflow: 'hidden' }}>
@@ -200,9 +213,66 @@ export const ExpandedProgress = ({ stat, animKey, isFirstExpand, statContent, c,
     );
 };
 
+const downloadIcsCalendar = (timetable) => {
+    if (!timetable || timetable.length === 0) return;
+    const dayIndexMap = { SUNDAY: 0, MONDAY: 1, TUESDAY: 2, WEDNESDAY: 3, THURSDAY: 4, FRIDAY: 5, SATURDAY: 6 };
+    const pad2 = (n) => String(n).padStart(2, '0');
+    const to24 = (tStr) => {
+        const m = String(tStr || '').match(/(\d+):(\d+)\s*(AM|PM)/i);
+        if (!m) return [8, 0];
+        let h = parseInt(m[1], 10);
+        const min = parseInt(m[2], 10);
+        const mod = m[3].toUpperCase();
+        if (mod === 'PM' && h < 12) h += 12;
+        if (mod === 'AM' && h === 12) h = 0;
+        return [h, min];
+    };
+    const fmtDt = (d, h, min) =>
+        `${d.getFullYear()}${pad2(d.getMonth() + 1)}${pad2(d.getDate())}T${pad2(h)}${pad2(min)}00`;
+
+    const now = new Date();
+    const lines = [
+        'BEGIN:VCALENDAR',
+        'VERSION:2.0',
+        'PRODID:-//Attendance-Studio//UNIMAS Timetable//EN',
+        'CALSCALE:GREGORIAN',
+    ];
+
+    timetable.forEach((slot, idx) => {
+        const targetDow = dayIndexMap[(slot.day || '').toUpperCase()];
+        if (targetDow === undefined) return;
+        const diff = (targetDow - now.getDay() + 7) % 7;
+        const eventDate = new Date(now.getFullYear(), now.getMonth(), now.getDate() + diff);
+        const [sh, sm] = to24(slot.start);
+        const [eh, em] = to24(slot.end);
+        const lecText = (slot.lecturers || []).map(l => l.name).filter(Boolean).join(', ');
+        lines.push('BEGIN:VEVENT');
+        lines.push(`UID:atd-${slot.gid || 'c'}-${targetDow}-${sh}${sm}-${idx}@attendance-studio`);
+        lines.push(`DTSTART:${fmtDt(eventDate, sh, sm)}`);
+        lines.push(`DTEND:${fmtDt(eventDate, eh, em)}`);
+        lines.push('RRULE:FREQ=WEEKLY;COUNT=14');
+        lines.push(`SUMMARY:${slot.code || 'Class'} ${slot.group || ''}`.trim());
+        lines.push(`LOCATION:${slot.loc || 'UNIMAS'}`);
+        lines.push(`DESCRIPTION:${(slot.name || '').replace(/\n/g, ' ')}${lecText ? ` | Lecturer: ${lecText}` : ''}`);
+        lines.push('END:VEVENT');
+    });
+    lines.push('END:VCALENDAR');
+
+    const blob = new Blob([lines.join('\r\n')], { type: 'text/calendar;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = 'unimas-timetable.ics';
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+};
+
 export const TimetableList = memo(function TimetableList({ timetable, courses, loading, expandedGid, onExpand, isVisible, liveClassStats, onOpenStaff }) {
     const initialMountTime = useRef(Date.now());
     const containerRef = useRef(null);
+    const [viewMode, setViewMode] = useState('timeline'); // timeline | grid
 
     const [liveTime, setLiveTime] = useState(new Date());
     useEffect(() => {
@@ -288,9 +358,106 @@ export const TimetableList = memo(function TimetableList({ timetable, courses, l
     const liveTimeString = activeTime.toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
 
     let foundUpcoming = false;
+    const gridDays = days.filter(d => d !== 'SATURDAY' && d !== 'SUNDAY' || timetable.some(t => t.day === d));
 
     return (
         <div style={{ display: 'flex', flexDirection: 'column', flex: '1 1 auto', minHeight: 0 }}>
+            {/* Top Mode Switcher + ICS Export */}
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '0 10px 6px', gap: '6px', flexShrink: 0 }}>
+                <div style={{ display: 'flex', gap: '4px' }}>
+                    {[
+                        { id: 'timeline', label: 'TIMELINE' },
+                        { id: 'grid', label: 'WEEKLY GRID' },
+                    ].map(m => (
+                        <button
+                            key={m.id}
+                            className="btn"
+                            onClick={() => setViewMode(m.id)}
+                            style={{
+                                padding: '3px 9px',
+                                fontSize: '0.58rem',
+                                fontWeight: viewMode === m.id ? 'bold' : 'normal',
+                                borderColor: viewMode === m.id ? 'var(--primary)' : 'var(--grid-line)',
+                                color: viewMode === m.id ? 'var(--primary)' : '#888',
+                                background: viewMode === m.id ? 'rgba(0,243,255,0.08)' : 'transparent'
+                            }}
+                        >
+                            {m.label}
+                        </button>
+                    ))}
+                </div>
+                <button
+                    className="btn"
+                    onClick={() => downloadIcsCalendar(timetable)}
+                    style={{ padding: '3px 9px', fontSize: '0.58rem', borderColor: 'rgba(0,255,0,0.35)', color: '#0f0' }}
+                    title="Download recurring weekly events for Google/Apple Calendar"
+                >
+                    ↓ EXPORT .ICS
+                </button>
+            </div>
+
+            {viewMode === 'grid' ? (
+                <div style={{ flex: 1, minHeight: 0, overflow: 'auto', padding: '4px 10px 30px' }}>
+                    <div style={{ display: 'grid', gridTemplateColumns: `repeat(${gridDays.length}, minmax(135px, 1fr))`, gap: '8px', alignItems: 'start' }}>
+                        {gridDays.map(day => {
+                            const daySlots = timetable.filter(t => t.day === day).sort((a, b) => parseMinutes(a.start) - parseMinutes(b.start));
+                            const isToday = day === currentDayStr;
+                            return (
+                                <div key={day} style={{ border: `1px solid ${isToday ? 'var(--primary)' : 'var(--grid-line)'}`, borderRadius: '6px', padding: '8px', background: isToday ? 'rgba(0,243,255,0.03)' : 'rgba(255,255,255,0.015)' }}>
+                                    <div style={{ fontSize: '0.66rem', fontWeight: 'bold', color: isToday ? 'var(--primary)' : '#aaa', marginBottom: '8px', display: 'flex', justifyContent: 'space-between' }}>
+                                        <span>{day.slice(0, 3)}</span>
+                                        {isToday && <span style={{ color: 'var(--accent)', fontSize: '0.55rem' }}>TODAY</span>}
+                                    </div>
+                                    {daySlots.length === 0 ? (
+                                        <div style={{ fontSize: '0.6rem', color: '#444', textAlign: 'center', padding: '16px 0' }}>FREE</div>
+                                    ) : (
+                                        <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
+                                            {daySlots.map((t, idx) => {
+                                                const c = getCourse(t.gid);
+                                                const stat = getStats(c?.sessions);
+                                                return (
+                                                    <div
+                                                        key={idx}
+                                                        onClick={() => onExpand(t.gid)}
+                                                        style={{
+                                                            padding: '7px',
+                                                            borderRadius: '4px',
+                                                            border: '1px solid var(--grid-line)',
+                                                            borderLeft: `3px solid ${stat.barColor === 'transparent' ? 'var(--primary)' : stat.barColor}`,
+                                                            background: 'rgba(0,0,0,0.45)',
+                                                            cursor: 'pointer'
+                                                        }}
+                                                    >
+                                                        <div style={{ fontSize: '0.58rem', color: 'var(--accent)', fontWeight: 'bold' }}>
+                                                            {t.start} - {t.end}
+                                                        </div>
+                                                        <div style={{ fontSize: '0.72rem', fontWeight: 'bold', color: '#fff', marginTop: '2px' }}>
+                                                            {t.code} <span style={{ color: '#888', fontWeight: 'normal', fontSize: '0.6rem' }}>{t.group}</span>
+                                                        </div>
+                                                        <div style={{ fontSize: '0.56rem', color: '#888', marginTop: '2px', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                                                            {t.loc || 'TBA'}
+                                                        </div>
+                                                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginTop: '4px' }}>
+                                                            <span style={{ fontSize: '0.56rem', color: stat.barColor === 'transparent' ? '#666' : stat.barColor, fontWeight: 'bold' }}>
+                                                                {stat.text}
+                                                            </span>
+                                                            {stat.marginLabel && (
+                                                                <span style={{ fontSize: '0.5rem', color: stat.percent >= 80 ? '#0f0' : 'var(--accent)' }}>
+                                                                    {stat.marginLabel}
+                                                                </span>
+                                                            )}
+                                                        </div>
+                                                    </div>
+                                                );
+                                            })}
+                                        </div>
+                                    )}
+                                </div>
+                            );
+                        })}
+                    </div>
+                </div>
+            ) : (
             <div style={{ display: 'flex', flexDirection: 'row', flex: 1, minHeight: 0, position: 'relative' }}>
                 <div className="timetable-grid" style={{ flex: 1, display: 'flex', flexDirection: 'column', gap: 'clamp(4px, 1vh, 10px)', marginTop: '5px', padding: '0 10px 40px 45px', overflowY: 'auto', position: 'relative' }} ref={containerRef}>
 
@@ -455,8 +622,15 @@ export const TimetableList = memo(function TimetableList({ timetable, courses, l
                                                     </div>
                                                 </div>
                                             </div>
-                                            <div className={`stat-badge ${stat.class}`} style={{ margin: 0, fontSize: '0.75rem', fontWeight: 'bold', padding: '2px 6px', flexShrink: 0 }}>
-                                                {statContent}
+                                            <div style={{ textAlign: 'right', flexShrink: 0 }}>
+                                                <div className={`stat-badge ${stat.class}`} style={{ margin: 0, fontSize: '0.75rem', fontWeight: 'bold', padding: '2px 6px' }}>
+                                                    {statContent}
+                                                </div>
+                                                {stat.marginLabel && (
+                                                    <div style={{ fontSize: '0.52rem', color: stat.percent >= 80 ? '#0f0' : 'var(--accent)', marginTop: '2px', opacity: 0.85 }}>
+                                                        {stat.marginLabel}
+                                                    </div>
+                                                )}
                                             </div>
                                         </div>
                                     </div>
@@ -468,6 +642,7 @@ export const TimetableList = memo(function TimetableList({ timetable, courses, l
             })}
                 </div>
             </div>
+            )}
         </div>
     );
 });
