@@ -373,7 +373,6 @@ export default function AdminPanel() {
                   {manualTestStatus === 'testing' ? 'TESTING...' : 'VALIDATE'}
                 </button>
               )}
-              </div>
             </div>
           )}
         </div>
