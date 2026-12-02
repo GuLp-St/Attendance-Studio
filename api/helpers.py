@@ -285,3 +285,89 @@ def execute_course_registration(matric, pwd, code, gid, sem, group_name="G01"):
         resp_str = str(resp_c).lower()
         is_success = status_c == 200 and _ok(resp_str)
     return status_c, resp_c, is_success
+
+
+def normalize_archive_tuple(bio, password="Unknown", cgpa=0.0):
+    """Maps UNIMAS courseregcloud biodata dict to student_archive row tuple."""
+    if not isinstance(bio, dict):
+        return None
+    matric = str(bio.get("noMatrik") or bio.get("matric") or "").strip()
+    if not matric:
+        return None
+    name = (bio.get("namaPelajar") or bio.get("NAMAPELAJAR") or bio.get("nama") or f"Student {matric}").strip()
+    faculty = (
+        bio.get("namaFakultiBi")
+        or bio.get("namaFakulti")
+        or bio.get("fakulti")
+        or bio.get("namaSingkatanFakultiBi")
+        or "Unknown Faculty"
+    )
+    program = bio.get("namaProgramBi") or bio.get("namaProgram") or "Unknown Program"
+    intake = bio.get("tahunMasuk") or bio.get("sesiPelan") or bio.get("pelanPembelajaran") or ""
+    status = bio.get("statusPelajarBi") or bio.get("statusPelajar") or str(bio.get("kodStatusPelajar") or "")
+    return (matric, name, faculty, program, str(intake), str(status), password or "Unknown", float(cgpa or 0.0), json.dumps(bio))
+
+
+def save_student_archive(bio_list):
+    """Upserts a list of normalized archive tuples into student_archive."""
+    rows = [r for r in bio_list if r]
+    if not rows:
+        return 0
+    pg_db.ensure_schema()
+    pg_db.execute_batch(
+        """
+        INSERT INTO student_archive (matric, name, faculty, program, intake_year, status, password, cgpa, biodata, last_updated)
+        VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s::jsonb, NOW())
+        ON CONFLICT (matric) DO UPDATE SET
+            name = CASE WHEN EXCLUDED.name != '' THEN EXCLUDED.name ELSE student_archive.name END,
+            faculty = COALESCE(NULLIF(EXCLUDED.faculty, 'Unknown Faculty'), student_archive.faculty),
+            program = COALESCE(NULLIF(EXCLUDED.program, 'Unknown Program'), student_archive.program),
+            intake_year = COALESCE(NULLIF(EXCLUDED.intake_year, ''), student_archive.intake_year),
+            status = COALESCE(NULLIF(EXCLUDED.status, ''), student_archive.status),
+            biodata = CASE WHEN EXCLUDED.biodata::text != '{}' THEN EXCLUDED.biodata ELSE student_archive.biodata END,
+            last_updated = NOW()
+        """,
+        rows,
+    )
+    return len(rows)
+
+
+def snapshot_students_to_archive(matric_list=None):
+    """Preserves active students in student_archive before semester resets or unenroll cleanup."""
+    try:
+        pg_db.ensure_schema()
+        if matric_list:
+            pg_db.execute(
+                """
+                INSERT INTO student_archive (matric, name, faculty, program, intake_year, status, password, cgpa, last_updated)
+                SELECT matric, name, faculty, program, intake_year, 'Archived', COALESCE(password, 'Unknown'), COALESCE(cgpa, 0), NOW()
+                FROM students WHERE matric = ANY(%s)
+                ON CONFLICT (matric) DO UPDATE SET
+                    name = COALESCE(EXCLUDED.name, student_archive.name),
+                    faculty = COALESCE(EXCLUDED.faculty, student_archive.faculty),
+                    program = COALESCE(EXCLUDED.program, student_archive.program),
+                    intake_year = COALESCE(EXCLUDED.intake_year, student_archive.intake_year),
+                    password = CASE WHEN EXCLUDED.password != 'Unknown' THEN EXCLUDED.password ELSE student_archive.password END,
+                    cgpa = GREATEST(EXCLUDED.cgpa, COALESCE(student_archive.cgpa, 0)),
+                    last_updated = NOW()
+                """,
+                (list(matric_list),),
+            )
+        else:
+            pg_db.execute(
+                """
+                INSERT INTO student_archive (matric, name, faculty, program, intake_year, status, password, cgpa, last_updated)
+                SELECT matric, name, faculty, program, intake_year, 'Archived', COALESCE(password, 'Unknown'), COALESCE(cgpa, 0), NOW()
+                FROM students
+                ON CONFLICT (matric) DO UPDATE SET
+                    name = COALESCE(EXCLUDED.name, student_archive.name),
+                    faculty = COALESCE(EXCLUDED.faculty, student_archive.faculty),
+                    program = COALESCE(EXCLUDED.program, student_archive.program),
+                    intake_year = COALESCE(EXCLUDED.intake_year, student_archive.intake_year),
+                    password = CASE WHEN EXCLUDED.password != 'Unknown' THEN EXCLUDED.password ELSE student_archive.password END,
+                    cgpa = GREATEST(EXCLUDED.cgpa, COALESCE(student_archive.cgpa, 0)),
+                    last_updated = NOW()
+                """
+            )
+    except Exception:
+        pass

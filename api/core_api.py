@@ -593,19 +593,56 @@ def get_faculty_codes(matric, password):
     return list(DEFAULT_FACULTY_CODES)
 
 
+# ==========================================
+#  STAFFCLOUD PUBLIC DIRECTORY APIS
+# ==========================================
 
-def get_faculty_codes(matric, password):
-    """Fetches faculty codes dynamically from studentportalcloud, falling back to verified defaults."""
-    data = spc_fetch("api/v2/lookup/all/faculty?by=all", matric, password)
-    if isinstance(data, list) and data:
-        # Filter to teaching faculties/centres (exclude pure administrative/research institutes if needed, or keep all valid)
-        codes = [
-            row["kodFakulti"]
-            for row in data
-            if isinstance(row, dict)
-            and row.get("kodFakulti")
-            and (row.get("kodLokasiIors") is not None or row["kodFakulti"] in DEFAULT_FACULTY_CODES)
-        ]
-        if codes:
-            return codes
-    return list(DEFAULT_FACULTY_CODES)
+def get_staff_directory(query="", location="all", staff_type="all"):
+    """Fetches UNIMAS staff directory from public staffcloud API."""
+    try:
+        r = requests.get(
+            "https://staffcloud.unimas.my/api/v1/public/personIris/list",
+            params={"q": query, "location": location, "stafftype": staff_type},
+            headers={"User-Agent": "Mozilla/5.0"},
+            timeout=15,
+        )
+        if r.status_code == 200:
+            js = r.json()
+            if isinstance(js, dict) and isinstance(js.get("list"), list):
+                return js["list"]
+            if isinstance(js, list):
+                return js
+    except Exception:
+        pass
+    return []
+
+
+def get_staff_hcm_info(staff_no):
+    """Fetches public staff profile details from staffcloud as fallback for atdcloud."""
+    try:
+        r = requests.get(
+            f"https://staffcloud.unimas.my/api/v1/public/personHcm/view",
+            params={"staffNo": str(staff_no)},
+            headers={"User-Agent": "Mozilla/5.0"},
+            timeout=8,
+        )
+        if r.status_code == 200:
+            js = r.json()
+            if isinstance(js, dict) and js.get("staffNo"):
+                return {
+                    "staffNo": js.get("staffNo"),
+                    "name": js.get("name"),
+                    "title": js.get("salutation"),
+                    "emailAddr": js.get("email"),
+                    "deptCode": js.get("deptid"),
+                    "deptName": js.get("departmentDescription"),
+                    "officeCode": js.get("location"),
+                    "officeName": js.get("locationDescription"),
+                    "designation": js.get("jobDescription"),
+                    "qualification": js.get("qualification"),
+                    "phones": js.get("phones"),
+                    "picURL": f"https://expert.unimas.my/assets/images/staffpic/{js.get('staffNo')}.jpg",
+                }
+    except Exception:
+        pass
+    return None

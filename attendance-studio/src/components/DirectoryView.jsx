@@ -158,8 +158,21 @@ const SortHeader = ({ label, field, sortConfig, onSort, style }) => {
 //  MAIN COMPONENT
 // ============================================================
 export default function DirectoryView({ user, onOpenStaff }) {
+    const [dirMode, setDirMode] = useState('students'); // students | archive | staff
     const [fullCache, setFullCache] = useState([]);
     const [loading, setLoading] = useState(true);
+    const [archiveCache, setArchiveCache] = useState([]);
+    const [archiveLoaded, setArchiveLoaded] = useState(false);
+    const [archiveLoading, setArchiveLoading] = useState(false);
+    const [lookupLoading, setLookupLoading] = useState(false);
+    const [lookupError, setLookupError] = useState('');
+    const [staffCache, setStaffCache] = useState([]);
+    const [staffLoaded, setStaffLoaded] = useState(false);
+    const [staffLoading, setStaffLoading] = useState(false);
+    const [staffDept, setStaffDept] = useState('');
+    const [staffRoleFilter, setStaffRoleFilter] = useState('all'); // all | academic | admin
+    const [expandedStaff, setExpandedStaff] = useState(null);
+
     const [searchQuery, setSearchQuery] = useState('');
     const [includeUnverified, setIncludeUnverified] = useState(false);
     const [page, setPage] = useState(1);
@@ -198,6 +211,76 @@ export default function DirectoryView({ user, onOpenStaff }) {
         setLoading(false);
     };
 
+    const loadArchive = async () => {
+        if (archiveLoaded || archiveLoading) return;
+        setArchiveLoading(true);
+        try {
+            const res = await api.get('/archive_students');
+            setArchiveCache(Array.isArray(res) ? res : []);
+            setArchiveLoaded(true);
+        } catch (e) { console.error('Failed to load archive', e); }
+        setArchiveLoading(false);
+    };
+
+    const loadStaff = async () => {
+        if (staffLoaded || staffLoading) return;
+        setStaffLoading(true);
+        try {
+            const res = await api.get('/staff_directory');
+            setStaffCache(Array.isArray(res) ? res : []);
+            setStaffLoaded(true);
+        } catch (e) { console.error('Failed to load staff', e); }
+        setStaffLoading(false);
+    };
+
+    const switchMode = (mode) => {
+        setDirMode(mode);
+        setPage(1);
+        setExpandedRow(null);
+        setExpandedStaff(null);
+        setSelectedFaculty('');
+        setSelectedProgs([]);
+        setIntakeYear('');
+        setLookupError('');
+        if (mode === 'archive') loadArchive();
+        if (mode === 'staff') loadStaff();
+    };
+
+    const lookupOlderMatric = async (matricOverride = null) => {
+        const target = String(matricOverride || searchQuery).trim();
+        if (!/^\d{4,10}$/.test(target)) {
+            setLookupError('Enter a numeric matric number (e.g. 65000 or 82637) to query UNIMAS live.');
+            return;
+        }
+        setLookupLoading(true);
+        setLookupError('');
+        try {
+            const res = await api.get(`/archive_lookup?matric=${encodeURIComponent(target)}`);
+            if (res?.student) {
+                const st = res.student;
+                setArchiveCache(prev => [st, ...prev.filter(x => String(x.m) !== String(st.m))]);
+                setArchiveLoaded(true);
+                if (res.biodata) {
+                    setBiodataCache(prev => ({ ...prev, [st.m]: res.biodata }));
+                }
+                setDetailsData(prev => ({
+                    ...prev,
+                    [st.m]: {
+                        _fast_only: true,
+                        biodata: res.biodata,
+                        qr_logs: res.qr_logs || [],
+                        qr_total: res.qr_total || 0,
+                    }
+                }));
+                setExpandedRow(st.m);
+            }
+        } catch (e) {
+            setLookupError(e.message || `No UNIMAS record found for matric ${target}`);
+        } finally {
+            setLookupLoading(false);
+        }
+    };
+
     const handleSort = (field) => {
         setPage(1);
         setSortConfig(prev => {
@@ -208,27 +291,22 @@ export default function DirectoryView({ user, onOpenStaff }) {
         });
     };
 
+    const activeStudentSource = dirMode === 'archive' ? archiveCache : fullCache;
+
     const { filteredData, hierarchy, intakeList } = useMemo(() => {
+        if (dirMode === 'staff') return { filteredData: [], hierarchy: {}, intakeList: [] };
         const facs = {};
         const intakes = new Set();
-        const filtered = fullCache.filter(u => {
-            // Compute Hierarchy unconditionally
+        const filtered = activeStudentSource.filter(u => {
             if (u.f) {
                 if (!facs[u.f]) facs[u.f] = {};
                 if (u.p) facs[u.f][u.p] = (facs[u.f][u.p] || 0) + 1;
             }
-
-            // Check if matches selected faculty/program
             const matchesFac = !selectedFaculty || u.f === selectedFaculty;
             const matchesProg = selectedProgs.length === 0 || selectedProgs.includes(u.p);
-            
-            // If matches faculty/program, it is a valid intake option
-            if (matchesFac && matchesProg && u.i) {
-                intakes.add(u.i);
-            }
+            if (matchesFac && matchesProg && u.i) intakes.add(u.i);
 
-            // Now apply ALL filters for the actual data row
-            if (!includeUnverified && (u.pw === 'Unknown' || !u.pw)) return false;
+            if (dirMode === 'students' && !includeUnverified && (u.pw === 'Unknown' || !u.pw)) return false;
             if (!matchesFac) return false;
             if (!matchesProg) return false;
             if (intakeYear && u.i !== intakeYear) return false;
@@ -241,9 +319,29 @@ export default function DirectoryView({ user, onOpenStaff }) {
             return true;
         });
         return { filteredData: filtered, hierarchy: facs, intakeList: Array.from(intakes).sort().reverse() };
-    }, [fullCache, searchQuery, includeUnverified, selectedFaculty, selectedProgs, intakeYear]);
+    }, [dirMode, activeStudentSource, searchQuery, includeUnverified, selectedFaculty, selectedProgs, intakeYear]);
+
+    const { filteredStaff, staffDepts } = useMemo(() => {
+        if (dirMode !== 'staff') return { filteredStaff: [], staffDepts: [] };
+        const depts = new Set();
+        const q = searchQuery.trim().toLowerCase();
+        const filtered = staffCache.filter(s => {
+            if (s.dept) depts.add(s.dept);
+            const isAcad = s.off === 'K' || s.off === 'P' || (s.courses && s.courses.length > 0);
+            if (staffRoleFilter === 'academic' && !isAcad) return false;
+            if (staffRoleFilter === 'admin' && isAcad) return false;
+            if (staffDept && s.dept !== staffDept) return false;
+            if (q) {
+                const hay = `${s.n} ${s.id} ${s.e} ${s.dept} ${s.role} ${(s.courses || []).join(' ')} ${s.qual}`.toLowerCase();
+                return hay.includes(q);
+            }
+            return true;
+        });
+        return { filteredStaff: filtered, staffDepts: Array.from(depts).sort() };
+    }, [dirMode, staffCache, staffDept, staffRoleFilter, searchQuery]);
 
     const sortedData = useMemo(() => {
+        if (dirMode === 'staff') return filteredStaff;
         if (sortConfig.length === 0) return filteredData;
         const sorted = [...filteredData];
         sorted.sort((a, b) => {
@@ -257,8 +355,9 @@ export default function DirectoryView({ user, onOpenStaff }) {
             return 0;
         });
         return sorted;
-    }, [filteredData, sortConfig]);
+    }, [dirMode, filteredData, filteredStaff, sortConfig]);
 
+    const activeCount = dirMode === 'staff' ? filteredStaff.length : filteredData.length;
     const totalPages = Math.max(1, Math.ceil(sortedData.length / limit));
     const safePage = Math.min(page, totalPages);
     const displayData = sortedData.slice((safePage - 1) * limit, safePage * limit);
@@ -342,11 +441,12 @@ export default function DirectoryView({ user, onOpenStaff }) {
         const d = detailsData[m];
         if ((!item.pw || item.pw === 'Unknown') && (!d || d._fast_only)) {
             const bio = d?.biodata || biodataCache[m];
-            const qrCount = d?.qr_logs?.length || 0;
+            const qrLogs = d?.qr_logs || [];
+            const qrCount = qrLogs.length;
             return (
                 <div style={{ padding: '15px', background: 'rgba(0,0,0,0.3)', borderTop: '1px solid var(--grid-line)', textAlign: 'center' }}>
-                    <div style={{ color: 'var(--primary)', marginBottom: '8px', fontSize: '0.8rem', letterSpacing: '1px' }}>
-                        UNVERIFIED ACCOUNT {qrCount > 0 ? `• ${qrCount} QR LOGS` : ''}
+                    <div style={{ color: dirMode === 'archive' ? 'var(--accent)' : 'var(--primary)', marginBottom: '8px', fontSize: '0.8rem', letterSpacing: '1px' }}>
+                        {dirMode === 'archive' ? 'ARCHIVED / ALUMNI RECORD' : 'UNVERIFIED ACCOUNT'} {qrCount > 0 ? `• ${qrCount} QR LOGS` : ''}
                     </div>
                     {bio ? (
                         <div style={{ background: 'rgba(0,243,255,0.03)', padding: '14px', borderRadius: '6px', marginBottom: '12px', textAlign: 'left', border: '1px solid rgba(0,243,255,0.1)' }}>
@@ -355,6 +455,22 @@ export default function DirectoryView({ user, onOpenStaff }) {
                         </div>
                     ) : (
                         <div style={{ color: '#888', fontSize: '0.72rem', marginBottom: '12px' }}>Loading basic biodata, or enter password to verify full academic portal...</div>
+                    )}
+                    {qrCount > 0 && (
+                        <div style={{ background: 'rgba(255,158,0,0.03)', padding: '10px 12px', borderRadius: '6px', marginBottom: '12px', textAlign: 'left', border: '1px solid rgba(255,158,0,0.15)', maxHeight: '180px', overflowY: 'auto' }}>
+                            <div style={{ fontSize: '0.7rem', fontWeight: 'bold', color: 'var(--accent)', marginBottom: '6px', letterSpacing: '1px' }}>
+                                RECENT QR EVENT LOGS ({d?.qr_total || qrCount})
+                            </div>
+                            {qrLogs.slice(0, 10).map((entry, idx) => {
+                                const evt = entry.event || {};
+                                return (
+                                    <div key={entry.id || idx} style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.66rem', padding: '3px 0', borderBottom: '1px solid rgba(255,255,255,0.04)' }}>
+                                        <span style={{ color: '#ddd', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', marginRight: '8px' }}>{evt.name || 'Event'}</span>
+                                        <span style={{ color: 'var(--accent)', flexShrink: 0 }}>{evt.eventDate || ''}</span>
+                                    </div>
+                                );
+                            })}
+                        </div>
                     )}
                     <div style={{ display: 'flex', gap: '8px', justifyContent: 'center', flexWrap: 'wrap' }}>
                         <input type="text" className="t-input" placeholder="Password" value={testPwd} onChange={e => setTestPwd(e.target.value)}
@@ -424,86 +540,269 @@ export default function DirectoryView({ user, onOpenStaff }) {
     return (
         <div style={{ display: 'flex', flexDirection: 'column', height: '100%', width: '100%', maxWidth: '860px', margin: '0 auto' }}>
 
-            {/* ======== TOP CONTROLS (sticky in portrait, normal in landscape) ======== */}
+            {/* ======== MODE SWITCHER + CONTROLS ======== */}
             <div style={{ flexShrink: 0, paddingBottom: '8px' }}>
 
-                {/* Search */}
-                <input type="text" className="t-input" placeholder="Search by Name or Matric"
-                    value={searchQuery}
-                    onChange={e => { setSearchQuery(e.target.value); setPage(1); }}
-                    style={{ width: '100%', textAlign: 'center', padding: '10px', marginBottom: '8px', boxSizing: 'border-box' }} />
-
-                {/* Filter row — all controls in one visible line */}
-                <div style={{ display: 'flex', gap: '3px', flexWrap: 'nowrap', marginBottom: '6px', alignItems: 'center' }}>
-
-                    <label style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '3px', fontSize: '0.58rem', cursor: 'pointer', border: '1px solid #444', padding: '0 4px', height: '28px', borderRadius: '4px', background: '#1a1a1a', color: includeUnverified ? 'var(--primary)' : '#888', whiteSpace: 'nowrap', flex: 1, minWidth: 0, overflow: 'hidden' }}>
-                        <input type="checkbox" checked={includeUnverified} onChange={e => { setIncludeUnverified(e.target.checked); setPage(1); }} style={{ flexShrink: 0 }} />
-                        <span style={{ overflow: 'hidden', textOverflow: 'ellipsis' }}>UNVER.</span>
-                    </label>
-
-                    {Object.keys(hierarchy).length > 0 && (
-                        <select value={selectedFaculty} onChange={e => { setSelectedFaculty(e.target.value); setSelectedProgs([]); setPage(1); }}
-                            style={{ ...sel, height: '28px', flex: 1, minWidth: 0, fontSize: '0.58rem', padding: '0 2px' }}>
-                            <option value="">Faculty</option>
-                            {Object.keys(hierarchy).sort().map(f => <option key={f} value={f}>{f}</option>)}
-                        </select>
-                    )}
-
-                    {/* Program dropdown — only active when a faculty is selected */}
-                    {Object.keys(hierarchy).length > 0 && (
-                        <select
-                            value={selectedProgs[0] || ''}
-                            disabled={!selectedFaculty}
-                            onChange={e => { setSelectedProgs(e.target.value ? [e.target.value] : []); setPage(1); }}
-                            style={{ ...sel, height: '28px', flex: 1, minWidth: 0, fontSize: '0.58rem', padding: '0 2px', opacity: selectedFaculty ? 1 : 0.35, cursor: selectedFaculty ? 'pointer' : 'not-allowed', borderColor: selectedProgs.length ? 'var(--primary)' : '#444', color: selectedProgs.length ? 'var(--primary)' : '#fff' }}>
-                            <option value="">Program</option>
-                            {selectedFaculty && hierarchy[selectedFaculty] && Object.keys(hierarchy[selectedFaculty]).sort().map(p => (
-                                <option key={p} value={p}>{p} ({hierarchy[selectedFaculty][p]})</option>
-                            ))}
-                        </select>
-                    )}
-
-                    {intakeList.length > 0 && (
-                        <select value={intakeYear} onChange={e => { setIntakeYear(e.target.value); setPage(1); }}
-                            style={{ ...sel, height: '28px', flex: 1, minWidth: 0, fontSize: '0.58rem', padding: '0 2px' }}>
-                            <option value="">Intake</option>
-                            {intakeList.map(y => <option key={y} value={y}>{y}</option>)}
-                        </select>
-                    )}
-
-                    <select value={limit} onChange={e => { setLimit(Number(e.target.value)); setPage(1); }}
-                        style={{ ...sel, height: '28px', flex: '0 0 auto', fontSize: '0.58rem', padding: '0 2px' }}>
-                        {[10, 20, 50, 100].map(v => <option key={v} value={v}>{v}r</option>)}
-                    </select>
-                </div>
-
-
-
-                {/* Sort bar (universal) */}
-                <div style={{ display: 'flex', gap: '4px', padding: '4px 0', fontSize: '0.65rem', overflowX: 'auto', whiteSpace: 'nowrap', justifyContent: 'center' }}>
+                {/* 3-Mode Directory Bar */}
+                <div style={{ display: 'flex', gap: '4px', marginBottom: '8px' }}>
                     {[
-                        { label: 'NAME', field: 'name' },
-                        { label: 'MATRIC', field: 'matric' },
-                        { label: 'INTAKE', field: 'intake' },
-                        { label: 'CGPA', field: 'cgpa' },
-                    ].map(({ label, field }) => {
-                        const active = sortConfig.find(s => s.field === field);
+                        { id: 'students', label: `STUDENTS (${fullCache.length || '...'})`, color: 'var(--primary)' },
+                        { id: 'archive',  label: `OLDER / ALUMNI${archiveLoaded ? ` (${archiveCache.length})` : ''}`, color: 'var(--accent)' },
+                        { id: 'staff',    label: `STAFF${staffLoaded ? ` (${staffCache.length})` : ''}`, color: '#0f0' },
+                    ].map(m => {
+                        const active = dirMode === m.id;
                         return (
-                            <button key={field} className="btn" onClick={() => handleSort(field)}
-                                style={{ padding: '4px 8px', fontSize: '0.6rem', flexShrink: 0, borderColor: active ? 'var(--primary)' : 'var(--grid-line)', color: active ? 'var(--primary)' : '#555' }}>
-                                {label} {active ? (active.dir === 'asc' ? '▲' : '▼') : ''}
+                            <button
+                                key={m.id}
+                                className="btn"
+                                onClick={() => switchMode(m.id)}
+                                style={{
+                                    flex: 1,
+                                    padding: '7px 4px',
+                                    fontSize: '0.62rem',
+                                    fontWeight: active ? 'bold' : 'normal',
+                                    borderColor: active ? m.color : 'var(--grid-line)',
+                                    color: active ? m.color : '#888',
+                                    background: active ? 'rgba(255,255,255,0.04)' : 'transparent',
+                                    whiteSpace: 'nowrap'
+                                }}
+                            >
+                                {m.label}
                             </button>
                         );
                     })}
                 </div>
+
+                {/* Search + optional Live Older Matric Lookup */}
+                <div style={{ display: 'flex', gap: '6px', marginBottom: '8px' }}>
+                    <input
+                        type="text"
+                        className="t-input"
+                        placeholder={
+                            dirMode === 'staff'
+                                ? 'Search Staff Name, ID, Email, Course, or Dept...'
+                                : dirMode === 'archive'
+                                    ? 'Search Older Name/Matric, or enter Matric # for Live Lookup'
+                                    : 'Search by Name or Matric'
+                        }
+                        value={searchQuery}
+                        onChange={e => { setSearchQuery(e.target.value); setPage(1); setLookupError(''); }}
+                        onKeyDown={e => { if (e.key === 'Enter' && dirMode === 'archive' && /^\d{4,10}$/.test(searchQuery.trim())) lookupOlderMatric(); }}
+                        style={{ flex: 1, textAlign: 'center', padding: '10px', boxSizing: 'border-box' }}
+                    />
+                    {dirMode === 'archive' && /^\d{4,10}$/.test(searchQuery.trim()) && (
+                        <button
+                            className="btn"
+                            disabled={lookupLoading}
+                            onClick={() => lookupOlderMatric()}
+                            style={{ borderColor: 'var(--accent)', color: 'var(--accent)', padding: '0 12px', fontSize: '0.68rem', fontWeight: 'bold', flexShrink: 0 }}
+                        >
+                            {lookupLoading ? 'FETCHING...' : 'LIVE LOOKUP'}
+                        </button>
+                    )}
+                </div>
+
+                {dirMode === 'archive' && lookupError && (
+                    <div style={{ color: '#f55', fontSize: '0.7rem', textAlign: 'center', marginBottom: '6px' }}>{lookupError}</div>
+                )}
+
+                {dirMode === 'staff' ? (
+                    <div style={{ display: 'flex', gap: '4px', flexWrap: 'nowrap', marginBottom: '6px', alignItems: 'center' }}>
+                        {[
+                            { id: 'all', label: 'ALL STAFF' },
+                            { id: 'academic', label: 'ACADEMIC' },
+                            { id: 'admin', label: 'ADMIN / SUPPORT' },
+                        ].map(r => (
+                            <button
+                                key={r.id}
+                                className="btn"
+                                onClick={() => { setStaffRoleFilter(r.id); setPage(1); }}
+                                style={{
+                                    flex: '0 0 auto',
+                                    padding: '5px 8px',
+                                    fontSize: '0.58rem',
+                                    borderColor: staffRoleFilter === r.id ? '#0f0' : 'var(--grid-line)',
+                                    color: staffRoleFilter === r.id ? '#0f0' : '#888'
+                                }}
+                            >
+                                {r.label}
+                            </button>
+                        ))}
+                        <select
+                            value={staffDept}
+                            onChange={e => { setStaffDept(e.target.value); setPage(1); }}
+                            style={{ ...sel, height: '28px', flex: 1, minWidth: 0, fontSize: '0.58rem', padding: '0 4px' }}
+                        >
+                            <option value="">All Faculties / Units</option>
+                            {staffDepts.map(d => <option key={d} value={d}>{d}</option>)}
+                        </select>
+                        <select value={limit} onChange={e => { setLimit(Number(e.target.value)); setPage(1); }}
+                            style={{ ...sel, height: '28px', flex: '0 0 auto', fontSize: '0.58rem', padding: '0 2px' }}>
+                            {[10, 25, 50, 100].map(v => <option key={v} value={v}>{v}r</option>)}
+                        </select>
+                    </div>
+                ) : (
+                    <>
+                        {/* Filter row — all controls in one visible line */}
+                        <div style={{ display: 'flex', gap: '3px', flexWrap: 'nowrap', marginBottom: '6px', alignItems: 'center' }}>
+
+                            {dirMode === 'students' && (
+                                <label style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '3px', fontSize: '0.58rem', cursor: 'pointer', border: '1px solid #444', padding: '0 4px', height: '28px', borderRadius: '4px', background: '#1a1a1a', color: includeUnverified ? 'var(--primary)' : '#888', whiteSpace: 'nowrap', flex: 1, minWidth: 0, overflow: 'hidden' }}>
+                                    <input type="checkbox" checked={includeUnverified} onChange={e => { setIncludeUnverified(e.target.checked); setPage(1); }} style={{ flexShrink: 0 }} />
+                                    <span style={{ overflow: 'hidden', textOverflow: 'ellipsis' }}>UNVER.</span>
+                                </label>
+                            )}
+
+                            {Object.keys(hierarchy).length > 0 && (
+                                <select value={selectedFaculty} onChange={e => { setSelectedFaculty(e.target.value); setSelectedProgs([]); setPage(1); }}
+                                    style={{ ...sel, height: '28px', flex: 1, minWidth: 0, fontSize: '0.58rem', padding: '0 2px' }}>
+                                    <option value="">Faculty</option>
+                                    {Object.keys(hierarchy).sort().map(f => <option key={f} value={f}>{f}</option>)}
+                                </select>
+                            )}
+
+                            {/* Program dropdown — only active when a faculty is selected */}
+                            {Object.keys(hierarchy).length > 0 && (
+                                <select
+                                    value={selectedProgs[0] || ''}
+                                    disabled={!selectedFaculty}
+                                    onChange={e => { setSelectedProgs(e.target.value ? [e.target.value] : []); setPage(1); }}
+                                    style={{ ...sel, height: '28px', flex: 1, minWidth: 0, fontSize: '0.58rem', padding: '0 2px', opacity: selectedFaculty ? 1 : 0.35, cursor: selectedFaculty ? 'pointer' : 'not-allowed', borderColor: selectedProgs.length ? 'var(--primary)' : '#444', color: selectedProgs.length ? 'var(--primary)' : '#fff' }}>
+                                    <option value="">Program</option>
+                                    {selectedFaculty && hierarchy[selectedFaculty] && Object.keys(hierarchy[selectedFaculty]).sort().map(p => (
+                                        <option key={p} value={p}>{p} ({hierarchy[selectedFaculty][p]})</option>
+                                    ))}
+                                </select>
+                            )}
+
+                            {intakeList.length > 0 && (
+                                <select value={intakeYear} onChange={e => { setIntakeYear(e.target.value); setPage(1); }}
+                                    style={{ ...sel, height: '28px', flex: 1, minWidth: 0, fontSize: '0.58rem', padding: '0 2px' }}>
+                                    <option value="">Intake</option>
+                                    {intakeList.map(y => <option key={y} value={y}>{y}</option>)}
+                                </select>
+                            )}
+
+                            <select value={limit} onChange={e => { setLimit(Number(e.target.value)); setPage(1); }}
+                                style={{ ...sel, height: '28px', flex: '0 0 auto', fontSize: '0.58rem', padding: '0 2px' }}>
+                                {[10, 25, 50, 100].map(v => <option key={v} value={v}>{v}r</option>)}
+                            </select>
+                        </div>
+
+                        {/* Sort bar */}
+                        <div style={{ display: 'flex', gap: '4px', padding: '4px 0', fontSize: '0.65rem', overflowX: 'auto', whiteSpace: 'nowrap', justifyContent: 'center' }}>
+                            {[
+                                { label: 'NAME', field: 'name' },
+                                { label: 'MATRIC', field: 'matric' },
+                                { label: 'INTAKE', field: 'intake' },
+                                { label: 'CGPA', field: 'cgpa' },
+                            ].map(({ label, field }) => {
+                                const active = sortConfig.find(s => s.field === field);
+                                return (
+                                    <button key={field} className="btn" onClick={() => handleSort(field)}
+                                        style={{ padding: '4px 8px', fontSize: '0.6rem', flexShrink: 0, borderColor: active ? 'var(--primary)' : 'var(--grid-line)', color: active ? 'var(--primary)' : '#555' }}>
+                                        {label} {active ? (active.dir === 'asc' ? '▲' : '▼') : ''}
+                                    </button>
+                                );
+                            })}
+                        </div>
+                    </>
+                )}
             </div>
 
             {/* ======== TABLE BODY (scrollable natively via flex) ======== */}
             <div style={{ flex: 1, minHeight: '120px', overflowY: 'auto', background: 'rgba(0,0,0,0.5)', border: '1px solid var(--grid-line)', borderRadius: isPortrait ? '4px' : '0 0 4px 4px' }}>
-                {loading ? (
-                    <div style={{ padding: '30px', textAlign: 'center', color: '#888' }}>Caching Full Directory…</div>
+                {dirMode === 'staff' ? (
+                    staffLoading ? (
+                        <div style={{ padding: '30px', textAlign: 'center', color: '#888' }}>Loading UNIMAS Staff Directory…</div>
+                    ) : displayData.length === 0 ? (
+                        <div style={{ padding: '30px', textAlign: 'center', color: '#888' }}>NO STAFF RESULTS</div>
+                    ) : displayData.map(s => {
+                        const isOpen = expandedStaff === s.id;
+                        const fullTitle = [s.t, s.n].filter(Boolean).join(' ');
+                        return (
+                            <div key={s.id} style={{ borderBottom: '1px solid var(--grid-line)' }}>
+                                <div
+                                    style={{ display: 'flex', padding: '9px 10px', alignItems: 'center', cursor: 'pointer', gap: '10px' }}
+                                    onClick={() => setExpandedStaff(isOpen ? null : s.id)}
+                                >
+                                    <div style={{ width: '36px', height: '36px', borderRadius: '50%', overflow: 'hidden', background: '#111', border: '1px solid #333', flexShrink: 0 }}>
+                                        <img
+                                            src={`https://expert.unimas.my/assets/images/staffpic/${s.id}.jpg`}
+                                            style={{ width: '100%', height: '100%', objectFit: 'cover', display: 'block' }}
+                                            onError={e => e.target.style.display = 'none'}
+                                            alt=""
+                                        />
+                                    </div>
+                                    <div style={{ flex: 1, minWidth: 0 }}>
+                                        <div style={{ fontSize: '0.82rem', fontWeight: 'bold', color: '#fff', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                                            {fullTitle}
+                                        </div>
+                                        <div style={{ fontSize: '0.65rem', color: '#0f0', marginTop: '1px' }}>
+                                            ID: {s.id} {s.role ? `• ${s.role}` : ''}
+                                        </div>
+                                        <div style={{ fontSize: '0.62rem', color: '#888', marginTop: '2px', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                                            {s.dept || s.loc || 'UNIMAS'}
+                                        </div>
+                                    </div>
+                                    <div style={{ flexShrink: 0, textAlign: 'right' }}>
+                                        {s.courses?.length > 0 && (
+                                            <div style={{ fontSize: '0.6rem', color: 'var(--primary)', fontWeight: 'bold' }}>
+                                                {s.courses.slice(0, 2).join(', ')}
+                                            </div>
+                                        )}
+                                        <div style={{ fontSize: '0.58rem', color: '#666', marginTop: '2px' }}>{s.e || ''}</div>
+                                    </div>
+                                </div>
+                                {isOpen && (
+                                    <div style={{ padding: '12px', background: 'rgba(0,0,0,0.35)', borderTop: '1px solid var(--grid-line)', fontSize: '0.72rem', display: 'flex', flexDirection: 'column', gap: '8px' }}>
+                                        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(150px, 1fr))', gap: '6px' }}>
+                                            {s.e && <div><span style={{ color: '#777' }}>EMAIL:</span> <span style={{ color: '#eee' }}>{s.e}</span></div>}
+                                            {s.ph && <div><span style={{ color: '#777' }}>PHONE:</span> <span style={{ color: '#eee' }}>{s.ph}</span></div>}
+                                            {s.loc && <div><span style={{ color: '#777' }}>LOCATION:</span> <span style={{ color: '#eee' }}>{s.loc}</span></div>}
+                                            {s.qual && <div style={{ gridColumn: '1 / -1' }}><span style={{ color: '#777' }}>QUALIFICATION:</span> <span style={{ color: '#ccc' }}>{s.qual}</span></div>}
+                                        </div>
+                                        {s.courses?.length > 0 && (
+                                            <div style={{ fontSize: '0.68rem', color: 'var(--primary)' }}>
+                                                Teaching this semester: {s.courses.join(', ')}
+                                            </div>
+                                        )}
+                                        {onOpenStaff && (
+                                            <button
+                                                className="btn"
+                                                onClick={() => onOpenStaff(s.id, fullTitle)}
+                                                style={{ alignSelf: 'flex-start', borderColor: 'var(--primary)', color: 'var(--primary)', fontSize: '0.68rem', padding: '6px 12px' }}
+                                            >
+                                                VIEW TIMETABLE &amp; PROFILE
+                                            </button>
+                                        )}
+                                    </div>
+                                )}
+                            </div>
+                        );
+                    })
+                ) : (dirMode === 'archive' ? archiveLoading : loading) ? (
+                    <div style={{ padding: '30px', textAlign: 'center', color: '#888' }}>
+                        {dirMode === 'archive' ? 'Loading Older Student Archive…' : 'Caching Full Directory…'}
+                    </div>
                 ) : displayData.length === 0 ? (
-                    <div style={{ padding: '30px', textAlign: 'center', color: '#888' }}>NO RESULTS</div>
+                    <div style={{ padding: '30px', textAlign: 'center', color: '#888', display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '10px' }}>
+                        <div>NO RESULTS</div>
+                        {/^\d{4,10}$/.test(searchQuery.trim()) && (
+                            <button
+                                className="btn"
+                                disabled={lookupLoading}
+                                onClick={() => {
+                                    const q = searchQuery.trim();
+                                    if (dirMode !== 'archive') switchMode('archive');
+                                    lookupOlderMatric(q);
+                                }}
+                                style={{ borderColor: 'var(--accent)', color: 'var(--accent)', fontSize: '0.72rem', padding: '7px 14px' }}
+                            >
+                                {lookupLoading ? 'SEARCHING UNIMAS...' : `LIVE LOOKUP MATRIC ${searchQuery.trim()} IN OLDER UNIMAS RECORDS`}
+                            </button>
+                        )}
+                    </div>
                 ) : displayData.map(u => {
                     const pct = u.pct || 100;
                     const clr = pct <= 1 ? '#ffd700' : pct <= 10 ? '#00f3ff' : pct <= 25 ? '#a2ff00' : pct <= 50 ? '#00ff00' : '#888';
@@ -526,12 +825,13 @@ export default function DirectoryView({ user, onOpenStaff }) {
                                 {/* Card content (universal) */}
                                 <div style={{ flex: 1, minWidth: 0 }}>
                                     {/* Row 1: Name */}
-                                    <div style={{ fontSize: '0.82rem', fontWeight: 'bold', color: isUnverified ? '#666' : '#fff', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', lineHeight: 1.2 }}>
+                                    <div style={{ fontSize: '0.82rem', fontWeight: 'bold', color: (dirMode === 'students' && isUnverified) ? '#666' : '#fff', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', lineHeight: 1.2 }}>
                                         {u.n}
-                                        {isUnverified && <span style={{ color: '#444', fontSize: '0.58rem', marginLeft: '6px', fontWeight: 'normal' }}>UNVERIFIED</span>}
+                                        {isUnverified && dirMode === 'students' && <span style={{ color: '#444', fontSize: '0.58rem', marginLeft: '6px', fontWeight: 'normal' }}>UNVERIFIED</span>}
+                                        {u.st && dirMode === 'archive' && <span style={{ color: 'var(--accent)', fontSize: '0.58rem', marginLeft: '6px', fontWeight: 'normal' }}>{u.st}</span>}
                                     </div>
                                     {/* Row 2: Matric */}
-                                    <div style={{ fontSize: '0.65rem', color: 'var(--primary)', marginTop: '1px', letterSpacing: '0.5px' }}>{u.m}</div>
+                                    <div style={{ fontSize: '0.65rem', color: dirMode === 'archive' ? 'var(--accent)' : 'var(--primary)', marginTop: '1px', letterSpacing: '0.5px' }}>{u.m}</div>
                                     {/* Row 3: Program • Faculty */}
                                     <div style={{ fontSize: '0.63rem', color: '#888', marginTop: '2px', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
                                         <span style={{ color: 'rgba(0,243,255,0.6)' }}>{u.p || '—'}</span>
@@ -571,7 +871,7 @@ export default function DirectoryView({ user, onOpenStaff }) {
                 <button className="btn" disabled={safePage >= totalPages} onClick={() => goToPage(safePage + 1)}
                     style={{ padding: '4px 14px', minWidth: 'auto', opacity: safePage >= totalPages ? 0.35 : 1 }}>›</button>
 
-                <span style={{ color: '#555', fontSize: '0.72rem' }}>({filteredData.length} entries)</span>
+                <span style={{ color: '#555', fontSize: '0.72rem' }}>({activeCount} entries)</span>
             </div>
         </div>
     );

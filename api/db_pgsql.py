@@ -101,6 +101,24 @@ def ensure_schema():
             "CREATE INDEX IF NOT EXISTS idx_courses_semester ON courses(semester)",
             "CREATE INDEX IF NOT EXISTS idx_courses_code ON courses(code)",
             "CREATE INDEX IF NOT EXISTS idx_courses_faculty ON courses(faculty)",
+            # Dedicated archive table for alumni / older students (preserved across semester resets)
+            """
+            CREATE TABLE IF NOT EXISTS student_archive (
+                matric TEXT PRIMARY KEY,
+                name TEXT,
+                faculty TEXT,
+                program TEXT,
+                intake_year TEXT,
+                status TEXT,
+                password TEXT DEFAULT 'Unknown',
+                cgpa REAL DEFAULT 0,
+                biodata JSONB DEFAULT '{}'::jsonb,
+                last_updated TIMESTAMP DEFAULT NOW()
+            )
+            """,
+            "CREATE INDEX IF NOT EXISTS idx_archive_name ON student_archive(name)",
+            "CREATE INDEX IF NOT EXISTS idx_archive_faculty ON student_archive(faculty)",
+            "CREATE INDEX IF NOT EXISTS idx_archive_intake ON student_archive(intake_year)",
             # Drop obsolete brute-force / verify columns from system_config
             "ALTER TABLE system_config DROP COLUMN IF EXISTS last_scanned_id",
             "ALTER TABLE system_config DROP COLUMN IF EXISTS class_backfill_id",

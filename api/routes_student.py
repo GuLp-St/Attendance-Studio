@@ -1,4 +1,5 @@
 import json
+import time
 import traceback
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import datetime, timedelta
@@ -15,11 +16,15 @@ from helpers import (
     log_action,
     resolve_student_password,
     verify_and_save_student,
+    normalize_archive_tuple,
+    save_student_archive,
     json_resp,
     VAPID_PUBLIC_KEY,
 )
 
 student_bp = Blueprint("student_bp", __name__)
+
+_STAFF_CACHE = {"ts": 0, "rows": []}
 
 
 def _parse_json_field(val, default):
@@ -834,13 +839,24 @@ def staff_timetable():
         return json_resp({"error": "Missing staff_no"}, 400)
     try:
         req_s = get_authorized_session()
-        with ThreadPoolExecutor(max_workers=2) as ex:
+        with ThreadPoolExecutor(max_workers=4) as ex:
             f_info = ex.submit(core_api.get_staff_info, staff_no, req_s)
-            f_tt = ex.submit(core_api.get_staff_timetable, staff_no, req_s, "ug")
+            f_ug = ex.submit(core_api.get_staff_timetable, staff_no, req_s, "ug")
+            f_pg = ex.submit(core_api.get_staff_timetable, staff_no, req_s, "pg")
+            f_hcm = ex.submit(core_api.get_staff_hcm_info, staff_no)
             info = f_info.result()
-            raw_tt = f_tt.result() or []
+            hcm_info = f_hcm.result()
+            raw_tt = (f_ug.result() or []) + (f_pg.result() or [])
+
+        if not info and hcm_info:
+            info = hcm_info
+        elif isinstance(info, dict) and hcm_info:
+            for k, v in hcm_info.items():
+                if v and not info.get(k):
+                    info[k] = v
 
         slots = []
+        seen_keys = set()
         for item in raw_tt:
             if not isinstance(item, dict):
                 continue
@@ -855,29 +871,56 @@ def staff_timetable():
                         day = (g.get("dayDesc") or "").upper()
                         if not day:
                             continue
+                        st, en, loc = g.get("timeStart") or "", g.get("timeFinish") or "", g.get("venueCode") or ""
+                        skey = (day, st, en, code, grp)
+                        if skey in seen_keys:
+                            continue
+                        seen_keys.add(skey)
                         slots.append({
-                            "day": day,
-                            "start": g.get("timeStart") or "",
-                            "end": g.get("timeFinish") or "",
-                            "loc": g.get("venueCode") or "",
-                            "code": code,
-                            "name": name,
-                            "group": grp,
-                            "gid": gid,
+                            "day": day, "start": st, "end": en, "loc": loc,
+                            "code": code, "name": name, "group": grp, "gid": gid,
                         })
             else:
                 # Flat slot fallback
                 day = (item.get("KETERANGAN_HARI") or item.get("dayDesc") or "").upper()
                 if day:
-                    slots.append({
-                        "day": day,
-                        "start": item.get("MASA_MULA") or item.get("timeStart") or "",
-                        "end": item.get("MASA_TAMAT") or item.get("timeFinish") or "",
-                        "loc": item.get("LOKASI") or item.get("venueCode") or "",
-                        "code": item.get("KOD_KURSUS") or item.get("kodKursus") or "",
-                        "name": item.get("NAMA_KURSUS_BI") or item.get("namaKursusBi") or "",
-                        "group": item.get("KUMP_KULIAH") or item.get("kumpKuliah") or "",
-                    })
+                    st = item.get("MASA_MULA") or item.get("timeStart") or ""
+                    en = item.get("MASA_TAMAT") or item.get("timeFinish") or ""
+                    loc = item.get("LOKASI") or item.get("venueCode") or ""
+                    code = item.get("KOD_KURSUS") or item.get("kodKursus") or ""
+                    grp = item.get("KUMP_KULIAH") or item.get("kumpKuliah") or ""
+                    skey = (day, st, en, code, grp)
+                    if skey not in seen_keys:
+                        seen_keys.add(skey)
+                        slots.append({
+                            "day": day, "start": st, "end": en, "loc": loc,
+                            "code": code,
+                            "name": item.get("NAMA_KURSUS_BI") or item.get("namaKursusBi") or "",
+                            "group": grp,
+                        })
+
+        # Fallback: merge courses taught by this staff from local courses cache
+        try:
+            db_courses = pg_db.query(
+                "SELECT id, code, name, course_group, timetable FROM courses WHERE lecturers @> %s::jsonb",
+                (json.dumps([{"staff_no": str(staff_no)}]),),
+            )
+            for c in db_courses:
+                for tt in (_parse_json_field(c.get("timetable"), []) or []):
+                    day = (tt.get("day") or "").upper()
+                    if not day:
+                        continue
+                    st, en, loc = tt.get("start") or "", tt.get("end") or "", tt.get("loc") or ""
+                    code, grp = c.get("code") or "", c.get("course_group") or ""
+                    skey = (day, st, en, code, grp)
+                    if skey not in seen_keys:
+                        seen_keys.add(skey)
+                        slots.append({
+                            "day": day, "start": st, "end": en, "loc": loc,
+                            "code": code, "name": c.get("name") or "", "group": grp, "gid": str(c.get("id") or ""),
+                        })
+        except Exception:
+            pass
 
         return json_resp({
             "staff_no": staff_no,
@@ -885,6 +928,142 @@ def staff_timetable():
             "timetable": core_api.consolidate_timetable(slots),
         })
     except Exception as e:
+        return json_resp({"error": str(e)}, 500)
+
+
+@student_bp.route("/staff_directory", methods=["GET"])
+def staff_directory():
+    """Returns UNIMAS university-wide staff directory from public staffcloud + local course lecturers."""
+    q = request.args.get("q", "").strip().lower()
+    force = str(request.args.get("refresh", "")).lower() in ("1", "true")
+    try:
+        now_ts = time.time()
+        if force or not _STAFF_CACHE["rows"] or (now_ts - _STAFF_CACHE["ts"] > 3600):
+            raw = core_api.get_staff_directory("", "all", "all")
+            by_id = {}
+            for s in raw:
+                if not isinstance(s, dict):
+                    continue
+                sid = str(s.get("staffNo") or "").strip()
+                if not sid:
+                    continue
+                by_id[sid] = {
+                    "id": sid,
+                    "n": (s.get("name") or "").strip(),
+                    "t": (s.get("salutation") or "").strip(),
+                    "role": (s.get("jobDescription") or "").strip(),
+                    "dept": (s.get("departmentDescription") or "").strip(),
+                    "dept_id": (s.get("deptid") or "").strip(),
+                    "loc": (s.get("locationDescription") or "").strip(),
+                    "e": (s.get("email") or "").strip(),
+                    "ph": (s.get("campPhone") or "").strip(),
+                    "qual": (s.get("qualification") or "").strip(),
+                    "off": (s.get("officerCd") or "").strip(),
+                    "courses": [],
+                }
+
+            # Cross-reference courses currently cached in PostgreSQL
+            try:
+                c_rows = pg_db.query("SELECT code, name, faculty, lecturers FROM courses")
+                for c in c_rows:
+                    ccode = (c.get("code") or "").strip()
+                    for lec in (_parse_json_field(c.get("lecturers"), []) or []):
+                        sid = str(lec.get("staff_no") or "").strip()
+                        if not sid:
+                            continue
+                        if sid not in by_id:
+                            by_id[sid] = {
+                                "id": sid,
+                                "n": (lec.get("name") or f"Staff {sid}").strip(),
+                                "t": "", "role": "Lecturer", "dept": core_api.get_faculty_label(c.get("faculty")),
+                                "dept_id": str(c.get("faculty") or ""), "loc": "", "e": "", "ph": "",
+                                "qual": "", "off": "K", "courses": [],
+                            }
+                        if ccode and ccode not in by_id[sid]["courses"]:
+                            by_id[sid]["courses"].append(ccode)
+            except Exception:
+                pass
+
+            rows = sorted(by_id.values(), key=lambda x: x["n"].lower())
+            if rows:
+                _STAFF_CACHE["rows"] = rows
+                _STAFF_CACHE["ts"] = now_ts
+
+        rows = _STAFF_CACHE["rows"]
+        if q:
+            rows = [
+                r for r in rows
+                if q in r["n"].lower() or q in r["id"].lower() or q in r["e"].lower() or q in r["dept"].lower()
+            ]
+        return json_resp(rows)
+    except Exception as e:
+        return json_resp({"error": str(e)}, 500)
+
+
+@student_bp.route("/archive_students", methods=["GET"])
+def archive_students():
+    """Returns archived / older UNIMAS students stored in PostgreSQL."""
+    try:
+        pg_db.ensure_schema()
+        rows = pg_db.query(
+            """
+            SELECT matric as m, name as n, faculty as f, program as p,
+                   intake_year as i, status as st, cgpa as c, password as pw
+            FROM student_archive
+            ORDER BY matric DESC
+            LIMIT 2500
+            """
+        )
+        return json_resp(list(rows))
+    except Exception as e:
+        return json_resp({"error": str(e)}, 500)
+
+
+@student_bp.route("/archive_lookup", methods=["GET"])
+def archive_lookup():
+    """Live lookup for any UNIMAS matric number (including alumni/older intakes) and saves to student_archive."""
+    matric = request.args.get("matric", "").strip()
+    if not matric:
+        return json_resp({"error": "Missing matric"}, 400)
+    try:
+        pg_db.ensure_schema()
+        req_s = get_authorized_session()
+        with ThreadPoolExecutor(max_workers=2) as ex:
+            f_bio = ex.submit(core_api.get_student_biodata, matric, req_s)
+            f_qr = ex.submit(core_api.get_account_logs, matric, req_s, 0, 25)
+            bio = f_bio.result()
+            qr_logs, qr_total = f_qr.result()
+
+        if not bio:
+            existing = pg_db.query_one(
+                "SELECT matric as m, name as n, faculty as f, program as p, intake_year as i, status as st, cgpa as c, password as pw, biodata FROM student_archive WHERE matric = %s",
+                (matric,),
+            )
+            if not existing:
+                return json_resp({"error": f"No UNIMAS record found for matric {matric}"}, 404)
+            return json_resp({
+                "student": {k: v for k, v in existing.items() if k != "biodata"},
+                "biodata": _parse_json_field(existing.get("biodata"), None),
+                "qr_logs": qr_logs,
+                "qr_total": qr_total,
+            })
+
+        tup = normalize_archive_tuple(bio)
+        save_student_archive([tup])
+        stored = pg_db.query_one(
+            "SELECT matric as m, name as n, faculty as f, program as p, intake_year as i, status as st, cgpa as c, password as pw FROM student_archive WHERE matric = %s",
+            (matric,),
+        )
+        return json_resp({
+            "student": dict(stored) if stored else {
+                "m": tup[0], "n": tup[1], "f": tup[2], "p": tup[3], "i": tup[4], "st": tup[5], "c": 0.0, "pw": "Unknown"
+            },
+            "biodata": bio,
+            "qr_logs": qr_logs,
+            "qr_total": qr_total,
+        })
+    except Exception as e:
+        traceback.print_exc()
         return json_resp({"error": str(e)}, 500)
 
 

@@ -42,6 +42,8 @@ export default function AdminPanel() {
   const [selectedSyncFaculty, setSelectedSyncFaculty] = useState('');
   const [priorityCourses, setPriorityCourses] = useState([]);
   const [courseSearch, setCourseSearch] = useState('');
+  const [archiveStart, setArchiveStart] = useState(80000);
+  const [archiveCount, setArchiveCount] = useState(50);
 
   // Dirty state tracking for floating save button
   const [dirty, setDirty] = useState({});
@@ -50,12 +52,12 @@ export default function AdminPanel() {
 
   // Per-job running state (client-side lock)
   const [jobRunning, setJobRunning] = useState({
-    class: false, student: false, activity: false, autojobs: false
+    class: false, student: false, activity: false, archive: false, autojobs: false
   });
 
   // Per-job log output displayed in textareas
   const [jobLogs, setJobLogs] = useState({
-    class: 'Ready...', student: 'Ready...', activity: 'Ready...', autojobs: 'Awaiting trigger...'
+    class: 'Ready...', student: 'Ready...', activity: 'Ready...', archive: 'Ready...', autojobs: 'Awaiting trigger...'
   });
   const logTextRefs = useRef({});
 
@@ -155,6 +157,24 @@ export default function AdminPanel() {
     } finally {
       setJobRunning(prev => ({ ...prev, [type]: false }));
       loadData();
+    }
+  };
+
+  const triggerArchiveScan = async () => {
+    if (jobRunning.archive) return;
+    setJobRunning(prev => ({ ...prev, archive: true }));
+    setJobLogs(prev => ({ ...prev, archive: `Scanning matrics ${archiveStart}..${Number(archiveStart) + Number(archiveCount) - 1}...` }));
+    try {
+      const res = await fetch(`/api/admin_archive_scan?key=${encodeURIComponent(key)}&start=${archiveStart}&count=${archiveCount}`);
+      const d = await res.json();
+      if (d.error) throw new Error(d.error);
+      setJobLogs(prev => ({ ...prev, archive: `Scanned ${d.scanned} matrics (${d.start}..${d.next_start - 1}) -> Saved ${d.found} students. Next start: ${d.next_start}` }));
+      setArchiveStart(d.next_start);
+      loadData();
+    } catch (e) {
+      setJobLogs(prev => ({ ...prev, archive: `Error: ${e.message}` }));
+    } finally {
+      setJobRunning(prev => ({ ...prev, archive: false }));
     }
   };
 
@@ -464,6 +484,30 @@ export default function AdminPanel() {
             <textarea readOnly ref={el => logTextRefs.current['activity'] = el}
               style={{ width: '100%', height: '70px', background: '#000', color: 'var(--accent)', fontFamily: 'monospace', border: '1px solid #333', padding: '5px', fontSize: '0.7rem', boxSizing: 'border-box', resize: 'none' }}
               value={jobLogs.activity} />
+          </div>
+
+          {/* Older Student Archive Indexer */}
+          <div style={{ borderTop: '1px solid #333', paddingTop: '15px', marginTop: '10px' }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '8px' }}>
+              <span style={{ fontSize: '0.7rem', color: '#ffd700', fontWeight: 'bold' }}>OLDER STUDENT ARCHIVE SCAN</span>
+              <span style={{ fontSize: '0.65rem', color: '#888' }}>{data?.archive_count ?? 0} ARCHIVED</span>
+            </div>
+            <div className="ctrl-row">
+              <div style={{ display: 'flex', alignItems: 'center', gap: '5px', flex: 1 }}>
+                <label>START:</label>
+                <input type="number" className="t-input" style={{ flex: 1 }} value={archiveStart}
+                  onChange={e => setArchiveStart(e.target.value)} />
+              </div>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '5px', flex: '0 0 auto' }}>
+                <label>BATCH:</label>
+                <input type="number" min={1} max={60} className="t-input" style={{ width: '52px' }} value={archiveCount}
+                  onChange={e => setArchiveCount(e.target.value)} />
+              </div>
+              <RunBtn type="archive" color="#ffd700" label="SCAN" onClick={triggerArchiveScan} />
+            </div>
+            <textarea readOnly ref={el => logTextRefs.current['archive'] = el}
+              style={{ width: '100%', height: '55px', background: '#000', color: '#ffd700', fontFamily: 'monospace', border: '1px solid #333', padding: '5px', fontSize: '0.7rem', boxSizing: 'border-box', resize: 'none' }}
+              value={jobLogs.archive} />
           </div>
         </div>
 

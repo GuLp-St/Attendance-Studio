@@ -19,6 +19,9 @@ from helpers import (
     save_sync_log,
     save_job_log,
     execute_course_registration,
+    normalize_archive_tuple,
+    save_student_archive,
+    snapshot_students_to_archive,
     json_resp,
 )
 
@@ -60,7 +63,8 @@ def admin_sync_class():
             raise RuntimeError("Could not determine active semester from atdcloud.")
 
         if active_sem != stored_sem:
-            log(f"New Semester Detected: {active_sem} (was {stored_sem or 'none'}). Resetting semester enrollments & courses...")
+            log(f"New Semester Detected: {active_sem} (was {stored_sem or 'none'}). Archiving current roster & resetting semester...")
+            snapshot_students_to_archive()
             # Preserve student notification settings, following lists, and passwords across semesters
             pg_db.execute("UPDATE students SET groups = '{}'")
             pg_db.execute("DELETE FROM courses")
@@ -263,6 +267,7 @@ def admin_sync_student():
                         )
 
                     if removed:
+                        snapshot_students_to_archive(removed)
                         pg_db.execute("UPDATE students SET groups = array_remove(groups, %s) WHERE matric = ANY(%s)", (gid, removed))
                         pg_db.execute(
                             "DELETE FROM students WHERE matric = ANY(%s) AND (groups IS NULL OR array_length(groups, 1) IS NULL OR array_length(groups, 1) = 0)",
@@ -773,6 +778,7 @@ def admin_dashboard():
                 "SELECT COUNT(*) as cnt, COUNT(DISTINCT faculty) as faculties FROM courses" + (" WHERE semester = %s" if sem else ""),
                 (sem,) if sem else (),
             )
+            arch_stats = pg_db.query_one("SELECT COUNT(*) as cnt FROM student_archive")
 
             return json_resp({
                 "config": cfg,
@@ -782,6 +788,7 @@ def admin_dashboard():
                 "banned_ips": banned,
                 "ip_meta": ip_meta,
                 "auto_accounts": auto_accounts,
+                "archive_count": arch_stats["cnt"] if arch_stats else 0,
                 "course_stats": {
                     "count": c_stats["cnt"] if c_stats else 0,
                     "faculties": c_stats["faculties"] if c_stats else 0,
@@ -853,6 +860,39 @@ def admin_dashboard():
             return json_resp({"status": "Device logs cleared & unbanned"})
 
         return json_resp({"error": "Unknown admin action"}, 400)
+    except Exception as e:
+        traceback.print_exc()
+        return json_resp({"error": str(e)}, 500)
+
+
+@admin_bp.route("/admin_archive_scan", methods=["GET"])
+def admin_archive_scan():
+    """Indexes a batch of historical matric numbers into student_archive."""
+    if request.args.get("key") != ADMIN_SECRET_KEY:
+        return json_resp({"error": "Unauthorized"}, 401)
+    try:
+        pg_db.ensure_schema()
+        start_id = int(request.args.get("start") or 80000)
+        count = max(1, min(60, int(request.args.get("count") or 40)))
+        req_session = get_authorized_session()
+        matrics = [str(m) for m in range(start_id, start_id + count)]
+
+        rows = []
+        with ThreadPoolExecutor(max_workers=15) as ex:
+            for bio in ex.map(lambda m: core_api.get_student_biodata(m, req_session), matrics):
+                tup = normalize_archive_tuple(bio)
+                if tup:
+                    rows.append(tup)
+
+        saved = save_student_archive(rows)
+        next_id = start_id + count
+        return json_resp({
+            "scanned": count,
+            "found": saved,
+            "start": start_id,
+            "next_start": next_id,
+            "sample": [r[0] for r in rows[:5]],
+        })
     except Exception as e:
         traceback.print_exc()
         return json_resp({"error": str(e)}, 500)
