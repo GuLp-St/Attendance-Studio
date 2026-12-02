@@ -396,9 +396,9 @@ export default function AdminPanel() {
                 value={selectedSyncFaculty}
                 onChange={e => setSelectedSyncFaculty(e.target.value)}
               >
-                <option value="">ALL FACULTIES</option>
-                {(data?.course_stats?.faculty_codes || []).map(fc => (
-                  <option key={fc} value={fc}>{fc}</option>
+                <option value="">ALL FACULTIES ({(data?.course_stats?.faculty_options || data?.course_stats?.faculty_codes || []).length})</option>
+                {(data?.course_stats?.faculty_options || (data?.course_stats?.faculty_codes || []).map(fc => ({ code: fc, label: fc }))).map(f => (
+                  <option key={f.code} value={f.code}>{f.label}</option>
                 ))}
               </select>
               <RunBtn type="class" color="var(--primary)" label={selectedSyncFaculty ? `SYNC ${selectedSyncFaculty}` : 'SYNC ALL'} onClick={() => triggerSync('class')} />

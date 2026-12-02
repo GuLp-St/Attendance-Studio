@@ -60,9 +60,12 @@ def admin_sync_class():
             raise RuntimeError("Could not determine active semester from atdcloud.")
 
         if active_sem != stored_sem:
-            log(f"New Semester Detected: {active_sem} (was {stored_sem or 'none'}). Resetting semester cache...")
-            pg_db.execute("DELETE FROM students")
+            log(f"New Semester Detected: {active_sem} (was {stored_sem or 'none'}). Resetting semester enrollments & courses...")
+            # Preserve student notification settings, following lists, and passwords across semesters
+            pg_db.execute("UPDATE students SET groups = '{}'")
             pg_db.execute("DELETE FROM courses")
+            pg_db.execute("DELETE FROM autoscan_jobs WHERE job_type = 'class'")
+            pg_db.execute("DELETE FROM auto_register_jobs")
             pg_db.execute("UPDATE system_config SET current_semester = %s WHERE id = 'config'", (active_sem,))
 
         single_faculty = request.args.get("faculty", "").strip()
@@ -74,13 +77,15 @@ def admin_sync_class():
         log(f"Semester: {active_sem} | Fetching {len(faculty_codes)} faculties...")
 
         discovered = {}  # idKelas -> tuple
+        failed_faculties = 0
         with ThreadPoolExecutor(max_workers=min(8, max(1, len(faculty_codes)))) as ex:
             f_map = {ex.submit(core_api.get_faculty_timetable, fc, active_sem, req_session): fc for fc in faculty_codes}
             for f in as_completed(f_map):
                 fc = f_map[f]
                 courses_list = f.result()
                 if courses_list is None:
-                    log(f"  [{fc}]: HTTP error / skipped")
+                    failed_faculties += 1
+                    log(f"  [{core_api.get_faculty_label(fc)}]: HTTP error / skipped")
                     continue
                 fc_groups = 0
                 for c in courses_list:
@@ -142,6 +147,20 @@ def admin_sync_class():
                 timetable = EXCLUDED.timetable
             """
             pg_db.execute_batch(upsert_sql, list(discovered.values()))
+
+            # Prune classes removed upstream when a full all-faculty sync succeeded cleanly
+            if not single_faculty and failed_faculties == 0:
+                valid_gids = list(discovered.keys())
+                stale_rows = pg_db.query(
+                    "SELECT id FROM courses WHERE semester = %s AND id != ALL(%s)",
+                    (active_sem, valid_gids),
+                )
+                if stale_rows:
+                    stale_ids = [str(r["id"]) for r in stale_rows]
+                    pg_db.execute("DELETE FROM courses WHERE id = ANY(%s)", (stale_ids,))
+                    for sgid in stale_ids:
+                        pg_db.execute("UPDATE students SET groups = array_remove(groups, %s) WHERE %s = ANY(groups)", (sgid, sgid))
+                    log(f"Pruned {len(stale_ids)} removed courses from {active_sem}.")
 
         elapsed = round(time.time() - start_time, 2)
         log(f"Sync complete: {len(discovered)} class groups upserted in {elapsed}s.")
@@ -767,6 +786,10 @@ def admin_dashboard():
                     "count": c_stats["cnt"] if c_stats else 0,
                     "faculties": c_stats["faculties"] if c_stats else 0,
                     "faculty_codes": core_api.DEFAULT_FACULTY_CODES,
+                    "faculty_options": [
+                        {"code": fc, "label": core_api.get_faculty_label(fc)}
+                        for fc in core_api.DEFAULT_FACULTY_CODES
+                    ],
                 },
             })
 

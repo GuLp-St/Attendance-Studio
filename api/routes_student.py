@@ -744,14 +744,33 @@ def academics():
     """Structured academics, carry-mark, advisor, finance, and personal QR event logbook."""
     m = request.args.get("matric", "").strip()
     pwd = request.args.get("password", "").strip()
+    mode = request.args.get("mode", "full").strip()  # fast | portal | full
     if not m:
         return json_resp({"error": "Missing matric"}, 400)
 
     req_s = get_authorized_session()
+    sem = get_sys_config().get("current_semester") or "2026/2027-1"
+
+    # Fast mode: qrcloud logs + courseregcloud biodata + DB cached CGPA (typically <1.5s, never blocks on samarahan)
+    if mode == "fast":
+        with ThreadPoolExecutor(max_workers=2) as ex:
+            f_qr = ex.submit(core_api.get_account_logs, m, req_s, 0, 100)
+            f_bio = ex.submit(core_api.get_student_biodata, m, req_s)
+            qr_logs, qr_total = f_qr.result()
+            public_bio = f_bio.result()
+        db_row = pg_db.query_one("SELECT cgpa, faculty, program, intake_year FROM students WHERE matric = %s", (m,))
+        return json_resp({
+            "authenticated": False,
+            "portal_loading": True,
+            "semester": sem,
+            "biodata": public_bio,
+            "cached_cgpa": float(db_row["cgpa"]) if db_row and db_row.get("cgpa") is not None else None,
+            "qr_logs": qr_logs,
+            "qr_total": qr_total,
+        })
+
     if not pwd or pwd == "Unknown":
         pwd = resolve_student_password(m, req_s)
-
-    sem = get_sys_config().get("current_semester") or "2026/2027-1"
 
     if not pwd or pwd == "Unknown":
         qr_logs, qr_total = core_api.get_account_logs(m, req_s, page=0, size=100)
@@ -764,7 +783,7 @@ def academics():
 
     spc_s = core_api.make_spc_session(m, pwd)
     with ThreadPoolExecutor(max_workers=8) as ex:
-        f_qr = ex.submit(core_api.get_account_logs, m, req_s, 0, 100)
+        f_qr = None if mode == "portal" else ex.submit(core_api.get_account_logs, m, req_s, 0, 100)
         f_bio = ex.submit(core_api.spc_fetch, f"api/v1/biodata/personal-v2/{m}", m, pwd, "GET", spc_s)
         f_sum = ex.submit(core_api.spc_fetch, f"api/v1/result/summary/{m}", m, pwd, "GET", spc_s)
         f_taken = ex.submit(core_api.spc_fetch, f"api/v1/course/taken/{m}", m, pwd, "GET", spc_s)
@@ -773,7 +792,7 @@ def academics():
         f_debt = ex.submit(core_api.spc_fetch, f"api/finance/list-debt/{m}", m, pwd, "GET", spc_s)
         f_spon = ex.submit(core_api.spc_fetch, f"api/finance/list-sponsor/{m}", m, pwd, "GET", spc_s)
 
-        qr_logs, qr_total = f_qr.result()
+        qr_logs, qr_total = f_qr.result() if f_qr else ([], 0)
         bio = f_bio.result()
         res_sum = f_sum.result()
         taken = f_taken.result()
@@ -949,14 +968,156 @@ def vacant_rooms():
                     "next_course": f"{next_booking['code']} {next_booking['group']}".strip() if next_booking else None,
                 })
 
+        fac_codes = sorted({r.get("faculty") for r in rows if r.get("faculty")})
         return json_resp({
             "day": day_param,
             "time_minutes": check_min,
             "vacant": vacant,
             "occupied": occupied,
-            "faculties": sorted({r.get("faculty") for r in rows if r.get("faculty")}),
+            "faculties": [
+                {"code": fc, "label": core_api.get_faculty_label(fc)}
+                for fc in fac_codes
+            ],
         })
     except Exception as e:
+        return json_resp({"error": str(e)}, 500)
+
+
+@student_bp.route("/activities_discover", methods=["GET", "POST"])
+def activities_discover():
+    """Detects organizers attached to a student via their QR event history, indexes missing hosts into DB, and optionally auto-follows them."""
+    matric = (request.args.get("matric") or (request.get_json(silent=True) or {}).get("matric") or "").strip()
+    auto_follow = str(request.args.get("auto_follow", "")).lower() in ("1", "true", "yes")
+    if not matric:
+        return json_resp({"error": "Missing matric"}, 400)
+    try:
+        req_s = get_authorized_session()
+        logs, _ = core_api.get_account_logs(matric, req_s, page=0, size=100)
+
+        # Group unique hosts from QR logs (non-teaching events prioritized)
+        host_meta = {}
+        for entry in (logs or []):
+            evt = entry.get("event") or {}
+            oid = str(evt.get("organizeBy") or "").strip()
+            if not oid:
+                continue
+            ev_type = str(evt.get("eventType") or "").lower()
+            is_teaching = ev_type == "teaching"
+            edate = str(evt.get("eventDate") or "")
+            existing = host_meta.get(oid)
+            if not existing or edate > existing["latest_date"]:
+                host_meta[oid] = {
+                    "id": oid,
+                    "latest_event": evt.get("name") or "",
+                    "latest_date": edate,
+                    "is_teaching": is_teaching,
+                }
+
+        # Filter to non-teaching hosts first; fallback to all if none
+        candidates = [h for h in host_meta.values() if not h["is_teaching"]] or list(host_meta.values())
+        candidates.sort(key=lambda x: x["latest_date"], reverse=True)
+        candidates = candidates[:15]
+
+        if not candidates:
+            return json_resp({"discovered": [], "auto_followed": [], "newly_indexed": 0})
+
+        cand_ids = [c["id"] for c in candidates]
+        existing_orgs = {
+            str(r["id"]): dict(r)
+            for r in pg_db.query("SELECT id, name FROM organizers WHERE id = ANY(%s)", (cand_ids,))
+        }
+        s_row = pg_db.query_one("SELECT following FROM students WHERE matric = %s", (matric,))
+        current_following = {str(x) for x in (s_row.get("following") or [])} if s_row else set()
+
+        missing_ids = [oid for oid in cand_ids if oid not in existing_orgs]
+        newly_indexed = 0
+
+        def index_org(oid):
+            events = core_api.get_organizer_events(oid, req_s)
+            if not events:
+                return None
+            valid_events, latest = [], datetime.min
+            for e in events:
+                try:
+                    edate = datetime.strptime(e["eventDate"], "%Y-%m-%d")
+                    if edate > latest:
+                        latest = edate
+                    valid_events.append({
+                        "id": e["id"],
+                        "name": e["name"],
+                        "date": e["eventDate"],
+                        "start": e["startTime"],
+                        "end": e["endTime"],
+                        "location": e["location"],
+                        "require_checkout": e.get("requireCheckout", False),
+                    })
+                except Exception:
+                    pass
+            if not valid_events:
+                return None
+            valid_events.sort(key=lambda x: x["date"], reverse=True)
+            top10 = valid_events[:10]
+
+            name = f"Organizer {oid}"
+            bio = core_api.get_student_biodata(oid, req_s)
+            if bio:
+                name = bio.get("NAMAPELAJAR") or bio.get("namaPelajar") or bio.get("Name") or name
+            else:
+                staff = core_api.get_staff_info(oid, req_s)
+                if isinstance(staff, dict):
+                    name = staff.get("pNama") or staff.get("nama") or staff.get("name") or name
+
+            pg_db.execute(
+                """
+                INSERT INTO organizers (id, name, last_active, activities)
+                VALUES (%s, %s, %s, %s)
+                ON CONFLICT (id) DO UPDATE SET
+                    name = EXCLUDED.name, last_active = EXCLUDED.last_active, activities = EXCLUDED.activities
+                """,
+                (str(oid), name, latest, json.dumps(top10)),
+            )
+            return {"id": str(oid), "name": name}
+
+        if missing_ids:
+            with ThreadPoolExecutor(max_workers=min(6, len(missing_ids))) as ex:
+                for res in ex.map(index_org, missing_ids):
+                    if res:
+                        existing_orgs[res["id"]] = res
+                        newly_indexed += 1
+
+        discovered = []
+        for c in candidates:
+            oid = c["id"]
+            if oid in existing_orgs:
+                discovered.append({
+                    "id": oid,
+                    "name": existing_orgs[oid]["name"],
+                    "latest_event": c["latest_event"],
+                    "latest_date": c["latest_date"],
+                    "following": oid in current_following,
+                })
+
+        auto_followed = []
+        # Auto-follow if user has 0 followed hosts or explicitly requested auto_follow
+        if (auto_follow or len(current_following) == 0) and discovered:
+            to_add = [d["id"] for d in discovered[:6] if d["id"] not in current_following]
+            for oid in to_add:
+                pg_db.execute(
+                    "UPDATE students SET following = array_append(COALESCE(following, '{}'), %s) WHERE matric = %s AND NOT (%s = ANY(COALESCE(following, '{}')))",
+                    (oid, matric, oid),
+                )
+                auto_followed.append(oid)
+                for d in discovered:
+                    if d["id"] == oid:
+                        d["following"] = True
+
+        return json_resp({
+            "discovered": discovered,
+            "auto_followed": auto_followed,
+            "newly_indexed": newly_indexed,
+        })
+    except Exception as e:
+        traceback.print_exc()
         return json_resp({"error": str(e)}, 500)
 
 

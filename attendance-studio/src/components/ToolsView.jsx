@@ -804,7 +804,11 @@ export default function ToolsView({ user, isVisible, onDeepNavChange, onUpdateAu
                             style={{ flex: 1, minWidth: '100px', padding: '6px', background: '#111', color: '#fff', fontSize: '0.72rem' }}
                         >
                             <option value="">All Faculties</option>
-                            {(roomsData?.faculties || []).map(f => <option key={f} value={f}>{f}</option>)}
+                            {(roomsData?.faculties || []).map(f => {
+                                const code = typeof f === 'string' ? f : f.code;
+                                const label = typeof f === 'string' ? f : f.label;
+                                return <option key={code} value={code}>{label}</option>;
+                            })}
                         </select>
                         <select
                             className="t-input"

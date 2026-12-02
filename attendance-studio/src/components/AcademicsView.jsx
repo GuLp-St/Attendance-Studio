@@ -4,11 +4,23 @@ import { api } from '../services/api';
 
 const _academicsCache = new Map();
 
-export default function AcademicsView({ matric, initialData = null, onStaffClick }) {
+export default function AcademicsView({ matric, initialData = null, portalLoading = false, onStaffClick }) {
     const [data, setData] = useState(() => initialData || _academicsCache.get(String(matric)) || null);
     const [loading, setLoading] = useState(!initialData && !_academicsCache.has(String(matric)));
+    const [portalSyncing, setPortalSyncing] = useState(Boolean(portalLoading));
     const [pwd, setPwd] = useState('');
     const [subTab, setSubTab] = useState('overview'); // overview | courses | carry | advisor | events
+
+    useEffect(() => {
+        if (initialData) {
+            setData(initialData);
+            setLoading(false);
+        }
+    }, [initialData]);
+
+    useEffect(() => {
+        setPortalSyncing(Boolean(portalLoading));
+    }, [portalLoading]);
 
     const loadAcademics = async (customPwd = '', force = false) => {
         if (!matric) return;
@@ -16,20 +28,51 @@ export default function AcademicsView({ matric, initialData = null, onStaffClick
         if (!force && !customPwd && _academicsCache.has(key)) {
             setData(_academicsCache.get(key));
             setLoading(false);
+            setPortalSyncing(false);
             return;
         }
-        setLoading(true);
         try {
-            const q = customPwd
-                ? `/academics?matric=${encodeURIComponent(matric)}&password=${encodeURIComponent(customPwd)}`
-                : `/academics?matric=${encodeURIComponent(matric)}`;
-            const res = await api.get(q);
-            if (res && !res.error) _academicsCache.set(key, res);
-            setData(res);
+            if (customPwd) {
+                setLoading(true);
+                setPortalSyncing(false);
+                const q = `/academics?matric=${encodeURIComponent(matric)}&password=${encodeURIComponent(customPwd)}`;
+                const res = await api.get(q);
+                if (res && !res.error) {
+                    if (res.authenticated) _academicsCache.set(key, res);
+                    setData(res);
+                }
+                setLoading(false);
+                return;
+            }
+
+            // Stage 1: Fast (<1.5s) — QR Event Logs + Public Biodata + Cached CGPA
+            setLoading(true);
+            setPortalSyncing(true);
+            const fastRes = await api.get(`/academics?matric=${encodeURIComponent(matric)}&mode=fast`).catch(() => null);
+            if (fastRes && !fastRes.error) {
+                setData(fastRes);
+                setLoading(false);
+            }
+
+            // Stage 2: Full Student Portal (~10-15s upstream)
+            const portalRes = await api.get(`/academics?matric=${encodeURIComponent(matric)}&mode=portal`);
+            if (portalRes && !portalRes.error) {
+                const merged = {
+                    ...portalRes,
+                    biodata: portalRes.biodata || fastRes?.biodata,
+                    cached_cgpa: fastRes?.cached_cgpa ?? null,
+                    qr_logs: (portalRes.qr_logs?.length ? portalRes.qr_logs : fastRes?.qr_logs) || [],
+                    qr_total: portalRes.qr_total || fastRes?.qr_total || 0,
+                    portal_loading: false,
+                };
+                if (merged.authenticated) _academicsCache.set(key, merged);
+                setData(merged);
+            }
         } catch (e) {
-            setData({ error: e.message || 'Failed to load academic records' });
+            if (!data) setData({ error: e.message || 'Failed to load academic records' });
         } finally {
             setLoading(false);
+            setPortalSyncing(false);
         }
     };
 
@@ -71,7 +114,23 @@ export default function AcademicsView({ matric, initialData = null, onStaffClick
 
     return (
         <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
-            {!data.authenticated && (
+            {portalSyncing && (
+                <div style={{
+                    padding: '6px 10px',
+                    borderRadius: '4px',
+                    border: '1px solid rgba(0, 243, 255, 0.3)',
+                    background: 'rgba(0, 243, 255, 0.05)',
+                    fontSize: '0.68rem',
+                    color: 'var(--primary)',
+                    display: 'flex',
+                    justifyContent: 'space-between',
+                    alignItems: 'center'
+                }}>
+                    <span>SYNCING PORTAL (GPA / CARRY MARKS / ADVISOR)...</span>
+                    <span style={{ color: '#0f0' }}>FAST DATA READY</span>
+                </div>
+            )}
+            {!portalSyncing && !data.authenticated && (
                 <div style={{
                     padding: '12px',
                     borderRadius: '4px',
@@ -143,6 +202,32 @@ export default function AcademicsView({ matric, initialData = null, onStaffClick
             {/* OVERVIEW: GPA TREND + FINANCE */}
             {subTab === 'overview' && (
                 <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
+                    {!latestSum && (data.biodata || data.cached_cgpa != null) && (
+                        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '8px' }}>
+                            <div style={{ padding: '10px', border: '1px solid var(--grid-line)', borderRadius: '4px', textAlign: 'center', background: 'rgba(0,243,255,0.04)' }}>
+                                <div style={{ fontSize: '0.62rem', color: '#888' }}>CACHED CGPA</div>
+                                <div style={{ fontSize: '1.35rem', fontWeight: 'bold', color: 'var(--primary)' }}>
+                                    {data.cached_cgpa != null && Number(data.cached_cgpa) > 0 ? Number(data.cached_cgpa).toFixed(2) : '—'}
+                                </div>
+                                <div style={{ fontSize: '0.6rem', color: '#666' }}>{data.semester}</div>
+                            </div>
+                            <div style={{ padding: '10px', border: '1px solid var(--grid-line)', borderRadius: '4px', textAlign: 'center', background: 'rgba(255,158,0,0.04)' }}>
+                                <div style={{ fontSize: '0.62rem', color: '#888' }}>QR EVENTS ATTENDED</div>
+                                <div style={{ fontSize: '1.35rem', fontWeight: 'bold', color: 'var(--accent)' }}>
+                                    {data.qr_total || qrLogs.length}
+                                </div>
+                                <div style={{ fontSize: '0.6rem', color: '#666' }}>{data.biodata?.statusPelajarBi || 'ACTIVE'}</div>
+                            </div>
+                        </div>
+                    )}
+                    {!latestSum && data.biodata && (
+                        <div style={{ padding: '10px', border: '1px solid var(--grid-line)', borderRadius: '4px', background: 'rgba(255,255,255,0.02)', fontSize: '0.7rem', display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '6px' }}>
+                            <div><span style={{ color: '#777' }}>PROGRAM:</span> <strong style={{ color: '#eee' }}>{data.biodata.namaProgramBi || data.biodata.namaProgram || '—'}</strong></div>
+                            <div><span style={{ color: '#777' }}>FACULTY:</span> <strong style={{ color: '#eee' }}>{data.biodata.namaSingkatanFakultiBi || data.biodata.namaFakultiBi || '—'}</strong></div>
+                            <div><span style={{ color: '#777' }}>STUDY PLAN:</span> <strong style={{ color: '#eee' }}>{data.biodata.pelanPembelajaran || '—'}</strong></div>
+                            <div><span style={{ color: '#777' }}>MUET / YEAR:</span> <strong style={{ color: '#eee' }}>{[data.biodata.bandMuet, data.biodata.tahunPengajian ? `Yr ${data.biodata.tahunPengajian}` : null].filter(Boolean).join(' • ') || '—'}</strong></div>
+                        </div>
+                    )}
                     {latestSum && (
                         <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '8px' }}>
                             <div style={{ padding: '10px', border: '1px solid var(--grid-line)', borderRadius: '4px', textAlign: 'center', background: 'rgba(0,243,255,0.04)' }}>

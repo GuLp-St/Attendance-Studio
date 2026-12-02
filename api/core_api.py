@@ -10,22 +10,31 @@ from requests.adapters import HTTPAdapter
 STATIC_APP_PASS = "Unimas@2016_04W7130933"
 
 # Verified UNIMAS academic faculty & teaching centre codes (from studentportalcloud lookup/all/faculty)
-DEFAULT_FACULTY_CODES = [
-    "WC01",  # FSKTM - Computer Science & IT
-    "WK00",  # FK - Engineering
-    "WE03",  # FEP - Economics & Business
-    "WA00",  # FSSK - Social Sciences & Humanities
-    "WA11",  # FSGK - Applied & Creative Arts
-    "WAB",   # FAB - Built Environment
-    "WB00",  # FPBK - Education, Language & Communication
-    "WM00",  # FPSK - Medicine & Health Sciences
-    "WP02",  # FSKPM - Cognitive Sciences & Human Development
-    "WUU",   # FUU - Law
-    "WY05",  # FSTS - Resource Science & Technology
-    "BPPS",  # Centre for Undergraduate Studies
-    "PPPU",  # Centre of Pre-University
-    "PPS",   # Centre for Graduate Studies
-]
+FACULTY_INFO = {
+    "WC01": {"short": "FSKTM", "name": "Faculty of Computer Science & IT"},
+    "WK00": {"short": "FK", "name": "Faculty of Engineering"},
+    "WE03": {"short": "FEP", "name": "Faculty of Economics & Business"},
+    "WA00": {"short": "FSSK", "name": "Faculty of Social Sciences & Humanities"},
+    "WA11": {"short": "FSGK", "name": "Faculty of Applied & Creative Arts"},
+    "WAB":  {"short": "FAB", "name": "Faculty of Built Environment"},
+    "WB00": {"short": "FPBK", "name": "Faculty of Education, Language & Communication"},
+    "WM00": {"short": "FPSK", "name": "Faculty of Medicine & Health Sciences"},
+    "WP02": {"short": "FSKPM", "name": "Faculty of Cognitive Sciences & Human Development"},
+    "WUU":  {"short": "FUU", "name": "Faculty of Law"},
+    "WY05": {"short": "FSTS", "name": "Faculty of Resource Science & Technology"},
+    "BPPS": {"short": "PPPs", "name": "Centre for Undergraduate Studies"},
+    "PPPU": {"short": "PPPU", "name": "Centre of Pre-University"},
+    "PPS":  {"short": "CGS", "name": "Centre for Graduate Studies"},
+}
+
+DEFAULT_FACULTY_CODES = list(FACULTY_INFO.keys())
+
+
+def get_faculty_label(code):
+    info = FACULTY_INFO.get(str(code or "").strip())
+    if not info:
+        return str(code or "Unknown")
+    return f"{info['short']} — {info['name']}"
 
 
 # ==========================================

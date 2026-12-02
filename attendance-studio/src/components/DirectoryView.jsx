@@ -291,12 +291,34 @@ export default function DirectoryView({ user, onOpenStaff }) {
         if (expandedRow === item.m) { setExpandedRow(null); return; }
         setExpandedRow(item.m);
         setTestPwd(''); setTestErr('');
+
+        // Stage 1: Always load instant biodata + QR logs (<1.5s) if not yet cached
+        if (!biodataCache[item.m] && !detailsData[item.m]) {
+            api.get(`/academics?matric=${item.m}&mode=fast`).then(fastRes => {
+                if (fastRes && !fastRes.error) {
+                    if (fastRes.biodata) setBiodataCache(prev => ({ ...prev, [item.m]: fastRes.biodata }));
+                    setDetailsData(prev => prev[item.m] ? prev : ({
+                        ...prev,
+                        [item.m]: {
+                            _fast_only: true,
+                            biodata: fastRes.biodata,
+                            cached_cgpa: fastRes.cached_cgpa ?? item.c ?? null,
+                            qr_logs: fastRes.qr_logs || [],
+                            qr_total: fastRes.qr_total || 0,
+                        }
+                    }));
+                }
+            }).catch(() => {});
+        }
+
         if (!item.pw || item.pw === 'Unknown') return;
-        if (detailsData[item.m]) return;
+        if (detailsData[item.m] && !detailsData[item.m]._fast_only) return;
+
+        // Stage 2: Full portal data in background
         setDetailsLoading(true);
         try {
             const res = await api.get(`/student_details_proxy?matric=${item.m}&password=${encodeURIComponent(item.pw)}`);
-            setDetailsData(prev => ({ ...prev, [item.m]: res }));
+            if (res && !res.error) setDetailsData(prev => ({ ...prev, [item.m]: res }));
         } catch (e) { console.error('Failed to load details'); }
         setDetailsLoading(false);
     };
@@ -307,7 +329,7 @@ export default function DirectoryView({ user, onOpenStaff }) {
             const validRes = await api.post('/tools/validate', { matric: item.m, password: testPwd, auto: false, initiator: user.matric });
             if (validRes.valid) {
                 setTestErr('Verified! Loading data...');
-                const detRes = await api.get(`/student_details_proxy?matric=${item.m}&password=${testPwd}`);
+                const detRes = await api.get(`/student_details_proxy?matric=${item.m}&password=${encodeURIComponent(testPwd)}`);
                 setDetailsData(prev => ({ ...prev, [item.m]: detRes }));
                 item.pw = testPwd;
             } else { setTestErr('Invalid Password.'); }
@@ -317,19 +339,22 @@ export default function DirectoryView({ user, onOpenStaff }) {
 
     const renderDetails = (item) => {
         const m = item.m;
-        if ((!item.pw || item.pw === 'Unknown') && !detailsData[m]) {
-            const bio = biodataCache[m];
+        const d = detailsData[m];
+        if ((!item.pw || item.pw === 'Unknown') && (!d || d._fast_only)) {
+            const bio = d?.biodata || biodataCache[m];
+            const qrCount = d?.qr_logs?.length || 0;
             return (
                 <div style={{ padding: '15px', background: 'rgba(0,0,0,0.3)', borderTop: '1px solid var(--grid-line)', textAlign: 'center' }}>
-                    <div style={{ color: 'var(--primary)', marginBottom: '8px', fontSize: '0.8rem', letterSpacing: '1px' }}>UNVERIFIED ACCOUNT</div>
+                    <div style={{ color: 'var(--primary)', marginBottom: '8px', fontSize: '0.8rem', letterSpacing: '1px' }}>
+                        UNVERIFIED ACCOUNT {qrCount > 0 ? `• ${qrCount} QR LOGS` : ''}
+                    </div>
                     {bio ? (
-                        <div style={{ background: 'rgba(0,243,255,0.03)', padding: '16px', borderRadius: '6px', marginBottom: '15px', textAlign: 'left', border: '1px solid rgba(0,243,255,0.1)' }}>
-                            <div style={{ fontSize: '0.8rem', fontWeight: 'bold', color: 'var(--primary)', marginBottom: '16px', textAlign: 'center', letterSpacing: '1px' }}>BASIC BIODATA</div>
+                        <div style={{ background: 'rgba(0,243,255,0.03)', padding: '14px', borderRadius: '6px', marginBottom: '12px', textAlign: 'left', border: '1px solid rgba(0,243,255,0.1)' }}>
+                            <div style={{ fontSize: '0.78rem', fontWeight: 'bold', color: 'var(--primary)', marginBottom: '12px', textAlign: 'center', letterSpacing: '1px' }}>BASIC BIODATA</div>
                             <ReadableJson data={bio} />
                         </div>
                     ) : (
-                        <div style={{ color: '#888', fontSize: '0.72rem', marginBottom: '12px' }}>Provide password to verify and load live data, or view basic info.</div>
-
+                        <div style={{ color: '#888', fontSize: '0.72rem', marginBottom: '12px' }}>Loading basic biodata, or enter password to verify full academic portal...</div>
                     )}
                     <div style={{ display: 'flex', gap: '8px', justifyContent: 'center', flexWrap: 'wrap' }}>
                         <input type="text" className="t-input" placeholder="Password" value={testPwd} onChange={e => setTestPwd(e.target.value)}
@@ -346,9 +371,9 @@ export default function DirectoryView({ user, onOpenStaff }) {
                 </div>
             );
         }
-        const d = detailsData[m];
         if (!d && detailsLoading) return <div style={{ padding: '15px', textAlign: 'center', color: '#888', fontSize: '0.8rem' }}>Loading…</div>;
         if (!d) return null;
+        const isPortalSyncing = Boolean(d._fast_only && detailsLoading);
         return (
             <div style={{ padding: '14px 12px', background: 'rgba(0,0,0,0.35)', borderTop: '1px solid var(--grid-line)' }}>
                 <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '6px', marginBottom: '10px' }}>
@@ -372,10 +397,12 @@ export default function DirectoryView({ user, onOpenStaff }) {
                 ) : (
                     <AcademicsView
                         matric={m}
+                        portalLoading={isPortalSyncing}
                         initialData={{
-                            authenticated: Boolean(d.biodata || d.result_summary || d.courses_taken),
+                            authenticated: Boolean(!d._fast_only && (d.biodata || d.result_summary || d.courses_taken)),
                             semester: d.biodata?.kodSesiSem || '',
                             biodata: d.biodata,
+                            cached_cgpa: d.cached_cgpa ?? item.c ?? null,
                             result_summary: d.result_summary || [],
                             courses_taken: d.courses_taken || [],
                             carry_mark: d.carry_mark || [],
@@ -383,7 +410,7 @@ export default function DirectoryView({ user, onOpenStaff }) {
                             debt: d.debt || [],
                             sponsor: d.sponsor || [],
                             qr_logs: d.qr_logs || [],
-                            qr_total: Array.isArray(d.qr_logs) ? d.qr_logs.length : 0,
+                            qr_total: d.qr_total || (Array.isArray(d.qr_logs) ? d.qr_logs.length : 0),
                         }}
                         onStaffClick={onOpenStaff}
                     />

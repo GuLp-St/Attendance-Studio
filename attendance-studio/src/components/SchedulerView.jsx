@@ -24,36 +24,67 @@ const SwipeableNotification = ({ n, formatMode, fmtDate, onDismiss }) => {
         setStartX(null);
     };
 
+    const isSuccess = n.status === 'SUCCESS';
+
     return (
-        <div 
+        <div
             onTouchStart={handleTouchStart}
             onTouchMove={handleTouchMove}
             onTouchEnd={handleTouchEnd}
             onClick={() => setIsExpanded(!isExpanded)}
-            className={`notif-card ${n.status === 'SUCCESS' ? 'notif-success' : 'notif-fail'}`} 
-            style={{ 
-                marginBottom: '10px', 
+            className={`notif-card ${isSuccess ? 'notif-success' : 'notif-fail'}`}
+            style={{
+                marginBottom: '8px',
+                padding: '10px 12px',
                 cursor: 'pointer',
                 transform: `translateX(${offsetX}px)`,
                 opacity: Math.max(0, 1 - (offsetX / 200)),
-                transition: startX !== null ? 'none' : 'transform 0.3s ease, opacity 0.3s ease',
-                position: 'relative'
+                transition: startX !== null ? 'none' : 'transform 0.25s ease, opacity 0.25s ease',
+                position: 'relative',
+                borderRadius: '6px'
             }}
         >
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                <div style={{ fontWeight: 'bold', color: '#fff', flex: 1, paddingRight: '10px' }}>{n.title}</div>
-                <div style={{ textAlign: 'right' }}>
-                    <div style={{ color: n.status === 'SUCCESS' ? '#0f0' : '#f00', fontSize: '0.8rem', fontWeight: 'bold' }}>{n.status}</div>
-                    <div style={{ fontSize: '0.65rem', color: 'var(--primary)', fontWeight: 'bold', marginTop: '2px' }}>{n.mode ? formatMode(n.mode) : 'AUTO'}</div>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '10px' }}>
+                <div style={{ minWidth: 0, flex: 1 }}>
+                    <div style={{ fontWeight: 'bold', color: '#fff', fontSize: '0.82rem', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: isExpanded ? 'normal' : 'nowrap' }}>
+                        {n.title}
+                    </div>
+                    <div style={{ fontSize: '0.62rem', color: '#777', marginTop: '2px' }}>
+                        {fmtDate(n.timestamp)} • {n.type?.toUpperCase() || 'SYSTEM'}
+                    </div>
+                </div>
+                <div style={{ textAlign: 'right', flexShrink: 0 }}>
+                    <span style={{
+                        display: 'inline-block',
+                        padding: '2px 7px',
+                        borderRadius: '3px',
+                        fontSize: '0.62rem',
+                        fontWeight: 'bold',
+                        border: `1px solid ${isSuccess ? 'rgba(0,255,0,0.4)' : 'rgba(255,60,60,0.45)'}`,
+                        color: isSuccess ? '#0f0' : '#f55',
+                        background: isSuccess ? 'rgba(0,255,0,0.06)' : 'rgba(255,60,60,0.06)'
+                    }}>
+                        {n.status}
+                    </span>
+                    <div style={{ fontSize: '0.58rem', color: 'var(--primary)', fontWeight: 'bold', marginTop: '3px' }}>
+                        {n.mode ? formatMode(n.mode) : 'AUTO'}
+                    </div>
                 </div>
             </div>
-            
+
             {isExpanded && (
-                <div style={{ marginTop: '10px', paddingTop: '10px', borderTop: '1px solid rgba(255,255,255,0.1)' }}>
-                    <div style={{ fontSize: '0.8rem', color: '#ccc', marginBottom: '8px', whiteSpace: 'pre-wrap', wordBreak: 'break-word', lineHeight: '1.4' }}>{n.details}</div>
-                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-end' }}>
-                        <div style={{ fontSize: '0.7rem', color: '#888' }}>{n.type?.toUpperCase()}</div>
-                        <div style={{ fontSize: '0.7rem', color: '#888' }}>{fmtDate(n.timestamp)}</div>
+                <div style={{ marginTop: '8px', paddingTop: '8px', borderTop: '1px solid rgba(255,255,255,0.08)' }}>
+                    <div style={{ fontSize: '0.76rem', color: '#ccc', whiteSpace: 'pre-wrap', wordBreak: 'break-word', lineHeight: '1.4' }}>
+                        {n.details || 'No additional details.'}
+                    </div>
+                    <div style={{ display: 'flex', justifyContent: 'flex-end', marginTop: '8px' }}>
+                        <button
+                            className="btn"
+                            onClick={(e) => { e.stopPropagation(); onDismiss(n.id); }}
+                            style={{ padding: '3px 8px', fontSize: '0.58rem', borderColor: '#555', color: '#999' }}
+                        >
+                            DISMISS
+                        </button>
                     </div>
                 </div>
             )}
@@ -61,21 +92,71 @@ const SwipeableNotification = ({ n, formatMode, fmtDate, onDismiss }) => {
     );
 };
 
-export default function SchedulerView({ user, notifications, onDismissNotif, onClearAllNotifs, clearLoading, onCancelJob, onCancelAutoReg, goToTools, actionLoading, onAutoscan, onGlobalRefresh, unreadCount, onMarkHistoryRead }) {
+const PillSelect = ({ value, options, onChange }) => (
+    <div style={{ display: 'flex', gap: '4px', flex: 1 }}>
+        {options.map(o => {
+            const active = value === o.value;
+            return (
+                <button
+                    key={o.value}
+                    className="btn"
+                    style={{
+                        flex: 1,
+                        padding: '5px 6px',
+                        fontSize: '0.62rem',
+                        fontWeight: active ? 'bold' : 'normal',
+                        borderColor: active ? 'var(--primary)' : 'var(--grid-line)',
+                        color: active ? 'var(--primary)' : '#888',
+                        background: active ? 'rgba(0, 243, 255, 0.12)' : 'rgba(255,255,255,0.02)'
+                    }}
+                    onClick={() => onChange(o.value)}
+                >
+                    {o.label}
+                </button>
+            );
+        })}
+    </div>
+);
+
+export default function SchedulerView({
+    user,
+    notifications = [],
+    onDismissNotif,
+    onClearAllNotifs,
+    clearLoading,
+    onCancelJob,
+    onCancelAutoReg,
+    goToTools,
+    actionLoading,
+    onAutoscan,
+    onGlobalRefresh,
+    unreadCount,
+    onMarkHistoryRead
+}) {
     const { showToast } = useToast();
     const { confirm } = useConfirm();
     const [tab, setTab] = useState('auto-jobs');
     const [arLoading, setArLoading] = useState(null);
     const [actionLoadingGlobal, setActionLoadingGlobal] = useState(false);
     const [localConfig, setLocalConfig] = useState({});
+    const [editingTarget, setEditingTarget] = useState(null);
+    const [notifFilter, setNotifFilter] = useState('all'); // all | success | fail
 
     // Settings State
     const [userSettings, setUserSettings] = useState({
-        notif_enabled: false, notif_push_enabled: false, notif_autojobs: false,
-        notif_daily: false, notif_class_awareness: false, notif_awareness_time: 30
+        notif_enabled: false,
+        notif_push_enabled: false,
+        notif_autojobs: false,
+        notif_daily: false,
+        notif_class_awareness: false,
+        notif_awareness_time: 30
     });
     const [settingsLoading, setSettingsLoading] = useState(false);
     const [vapidKey, setVapidKey] = useState(null);
+
+    // Global armed strategy state
+    const [globalTrigger, setGlobalTrigger] = useState('crowd');
+    const [globalAuto, setGlobalAuto] = useState('onetime');
 
     const subscribeToPush = async (vapidPublic) => {
         if (!('serviceWorker' in navigator) || !('PushManager' in window)) return null;
@@ -94,9 +175,7 @@ export default function SchedulerView({ user, notifications, onDismissNotif, onC
         if (tab === 'settings' && !vapidKey && !settingsLoading) {
             setSettingsLoading(true);
             api.get(`/settings?matric=${user.matric}`).then(res => {
-                if (res.settings) {
-                    setUserSettings(prev => ({ ...prev, ...res.settings }));
-                }
+                if (res.settings) setUserSettings(prev => ({ ...prev, ...res.settings }));
                 if (res.vapidPublic) setVapidKey(res.vapidPublic);
             }).catch(e => console.error(e))
               .finally(() => setSettingsLoading(false));
@@ -106,8 +185,6 @@ export default function SchedulerView({ user, notifications, onDismissNotif, onC
     const handleSettingChange = async (key, val) => {
         const newSettings = { ...userSettings, [key]: val };
         setUserSettings(newSettings);
-        
-        // Immediate visual update, background save
         try {
             await api.post('/settings', { matric: user.matric, ...newSettings });
             if (key === 'notif_push_enabled' && val && vapidKey) {
@@ -124,64 +201,51 @@ export default function SchedulerView({ user, notifications, onDismissNotif, onC
             } else if (key === 'notif_push_enabled' && !val) {
                 showToast("Push Disabled", "info");
             }
-        } catch (e) { 
-            showToast("Save failed", "error"); 
-            setUserSettings(userSettings); // Revert on failure
+        } catch (e) {
+            showToast("Save failed", "error");
+            setUserSettings(userSettings);
         }
     };
 
     useEffect(() => {
-        if (tab === 'history' && notifications?.length > 0) {
-            if (unreadCount > 0) {
-                const latest = Math.max(...notifications.map(n => new Date(n.timestamp).getTime()));
-                onMarkHistoryRead(latest);
-            }
+        if (tab === 'history' && notifications?.length > 0 && unreadCount > 0 && onMarkHistoryRead) {
+            const latest = Math.max(...notifications.map(n => new Date(n.timestamp).getTime()));
+            onMarkHistoryRead(latest);
         }
     }, [notifications, tab, unreadCount, onMarkHistoryRead]);
 
     const handleTabClick = (tabId) => {
         setTab(tabId);
-        if (tabId === 'history') {
-            if (onMarkHistoryRead) onMarkHistoryRead(Date.now());
+        if (tabId === 'history' && onMarkHistoryRead) {
+            onMarkHistoryRead(Date.now());
         }
     };
 
-    // Global mode selection state
-    const [globalTrigger, setGlobalTrigger] = useState('crowd');
-    const [globalAuto, setGlobalAuto] = useState('onetime');
-
-    const PillSelect = ({ value, options, onChange }) => (
-        <div style={{ display: 'flex', gap: '4px', flex: 1 }}>
-            {options.map(o => (
-                <button 
-                    key={o.value}
-                    className="btn"
-                    style={{
-                        flex: 1, padding: '4px', fontSize: '0.6rem',
-                        borderColor: value === o.value ? 'var(--primary)' : 'var(--grid-line)',
-                        color: value === o.value ? 'var(--primary)' : '#888',
-                        background: value === o.value ? 'rgba(0, 243, 255, 0.1)' : 'transparent'
-                    }}
-                    onClick={() => onChange(o.value)}
-                >
-                    {o.label}
-                </button>
-            ))}
-        </div>
-    );
-
     const fmtDate = (iso) => {
         const d = new Date(iso);
-        return `${d.toLocaleDateString()} ${d.toLocaleTimeString([], {hour: '2-digit', minute:'2-digit'})}`;
+        return `${d.toLocaleDateString()} ${d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`;
+    };
+
+    const formatMode = (m) => {
+        if (!m) return "";
+        return m.toUpperCase()
+            .replace('TIME_', 'L. MINUTE • ')
+            .replace('CROWD_', 'CROWD • ')
+            .replace('_ONETIME', ' • ONCE')
+            .replace('_PERMANENT', ' • ALWAYS')
+            .replace(' •  • ', ' • ');
     };
 
     const allCourses = user.courses || [];
     const allOrgs = user.following?.map(id => user.organizerDetails?.[id]).filter(Boolean) || [];
-    
-    // Active Jobs
+
     const activeClassJobs = allCourses.filter(c => c.autoscan_active);
     const activeOrgJobs = allOrgs.filter(o => o.autoscan_active);
-    const activeAutoRegJobs = (user.auto_register || []);
+    const inactiveCourses = allCourses.filter(c => !c.autoscan_active);
+    const inactiveOrgs = allOrgs.filter(o => !o.autoscan_active);
+    const activeAutoRegJobs = user.auto_register || [];
+
+    const totalArmed = activeClassJobs.length + activeOrgJobs.length + activeAutoRegJobs.length;
 
     const stopAutoRegister = async (gid, code) => {
         if (!await confirm(`Stop Auto Register for ${code}?`)) return;
@@ -194,430 +258,559 @@ export default function SchedulerView({ user, notifications, onDismissNotif, onC
         setArLoading(null);
     };
 
-    const formatMode = (m) => {
-        if (!m) return "";
-        // crowd_onetime -> CROWD • ONE TIME
-        // time_permanent -> L. MINUTE • PERMANENT
-        return m.toUpperCase()
-          .replace('TIME_', 'L. MINUTE • ')
-          .replace('CROWD_', 'CROWD • ')
-          .replace('_ONETIME', ' • ONE TIME')
-          .replace('_PERMANENT', ' • PERMANENT')
-          .replace(' •  • ', ' • ');
-    };
-
-
-
-    // --- GLOBAL COURSES ---
     const activateGlobalCourses = async () => {
         const modePayload = `${globalTrigger}_${globalAuto}`;
-        if (!await confirm(`Activate ${globalTrigger.toUpperCase()} (${globalAuto.toUpperCase()}) for ALL courses?`)) return;
+        if (!await confirm(`Arm ${formatMode(modePayload)} for all ${inactiveCourses.length} inactive courses?`)) return;
         setActionLoadingGlobal(true);
         if (onGlobalRefresh) onGlobalRefresh(true, true, modePayload);
-        showToast(`Starting all courses...`, "info");
-
-        const inactive = allCourses.filter(c => !c.autoscan_active);
-        const requests = inactive.map(c => 
-            api.post('/action', { type: 'autoscan', gid: c.gid, matric: user.matric, mode: modePayload, job_type: 'class' }).catch(() => null)
-        );
-        Promise.all(requests).finally(() => {
+        showToast("Arming all classes...", "info");
+        Promise.all(
+            inactiveCourses.map(c =>
+                api.post('/action', { type: 'autoscan', gid: c.gid, matric: user.matric, mode: modePayload, job_type: 'class' }).catch(() => null)
+            )
+        ).finally(() => {
             setActionLoadingGlobal(false);
             if (onGlobalRefresh) onGlobalRefresh(true, true, modePayload);
-            showToast("Courses triggered", "success");
+            showToast("All classes armed", "success");
         });
     };
 
     const deactivateGlobalCourses = async () => {
-        if (!await confirm(`Stop Autoscan for ALL courses?`)) return;
+        if (!await confirm(`Disarm autoscan for all ${activeClassJobs.length} armed courses?`)) return;
         setActionLoadingGlobal(true);
         if (onGlobalRefresh) onGlobalRefresh(true, false);
-        showToast(`Stopping all courses...`, "info");
-
-        const active = allCourses.filter(c => c.autoscan_active);
-        const requests = active.map(c => 
-            api.post('/action', { type: 'cancel_autoscan', gid: c.gid, matric: user.matric }).catch(() => null)
-        );
-        Promise.all(requests).finally(() => {
+        showToast("Disarming classes...", "info");
+        Promise.all(
+            activeClassJobs.map(c =>
+                api.post('/action', { type: 'cancel_autoscan', gid: c.gid, matric: user.matric }).catch(() => null)
+            )
+        ).finally(() => {
             setActionLoadingGlobal(false);
             if (onGlobalRefresh) onGlobalRefresh(true, false);
-            showToast("Courses stopped", "success");
+            showToast("Classes stopped", "success");
         });
     };
 
-    // --- GLOBAL ACTIVITIES ---
     const activateGlobalActivities = async () => {
         const modePayload = `${globalTrigger}_${globalAuto}`;
-        if (!await confirm(`Activate ${globalTrigger.toUpperCase()} (${globalAuto.toUpperCase()}) for ALL activities?`)) return;
+        if (!await confirm(`Arm ${formatMode(modePayload)} for all ${inactiveOrgs.length} inactive hosts?`)) return;
         setActionLoadingGlobal(true);
         if (onGlobalRefresh) onGlobalRefresh(false, true, modePayload);
-        showToast(`Starting all activities...`, "info");
-
-        const inactive = allOrgs.filter(o => !o.autoscan_active);
-        const requests = inactive.map(o => 
-            api.post('/action', { type: 'autoscan', gid: o.id, matric: user.matric, mode: modePayload, job_type: 'activity' }).catch(() => null)
-        );
-        Promise.all(requests).finally(() => {
+        showToast("Arming all hosts...", "info");
+        Promise.all(
+            inactiveOrgs.map(o =>
+                api.post('/action', { type: 'autoscan', gid: o.id, matric: user.matric, mode: modePayload, job_type: 'activity' }).catch(() => null)
+            )
+        ).finally(() => {
             setActionLoadingGlobal(false);
             if (onGlobalRefresh) onGlobalRefresh(false, true, modePayload);
-            showToast("Activities triggered", "success");
+            showToast("All hosts armed", "success");
         });
     };
 
     const deactivateGlobalActivities = async () => {
-        if (!await confirm(`Stop Autoscan for ALL activities?`)) return;
+        if (!await confirm(`Disarm autoscan for all ${activeOrgJobs.length} armed hosts?`)) return;
         setActionLoadingGlobal(true);
         if (onGlobalRefresh) onGlobalRefresh(false, false);
-        showToast(`Stopping all activities...`, "info");
-
-        const active = allOrgs.filter(o => o.autoscan_active);
-        const requests = active.map(o => 
-            api.post('/action', { type: 'cancel_autoscan', gid: o.id, matric: user.matric }).catch(() => null)
-        );
-        Promise.all(requests).finally(() => {
+        showToast("Disarming hosts...", "info");
+        Promise.all(
+            activeOrgJobs.map(o =>
+                api.post('/action', { type: 'cancel_autoscan', gid: o.id, matric: user.matric }).catch(() => null)
+            )
+        ).finally(() => {
             setActionLoadingGlobal(false);
             if (onGlobalRefresh) onGlobalRefresh(false, false);
-            showToast("Activities stopped", "success");
+            showToast("Hosts stopped", "success");
         });
     };
 
     const activateSingleAutoscan = async (gid, mode, isOrg) => {
         if (actionLoadingGlobal || actionLoading) return;
+        setEditingTarget(null);
         if (onAutoscan) onAutoscan(gid, isOrg, mode);
     };
 
+    const getRowMode = (id) => {
+        const cfg = localConfig[id];
+        const trig = cfg?.trigger || globalTrigger;
+        const auto = cfg?.auto || globalAuto;
+        return `${trig}_${auto}`;
+    };
+
+    const filteredNotifs = notifications.filter(n => {
+        if (notifFilter === 'success') return n.status === 'SUCCESS';
+        if (notifFilter === 'fail') return n.status !== 'SUCCESS';
+        return true;
+    });
+
     const TABS = [
-        { id: 'auto-jobs',   label: 'AUTO JOBS'   },
-        { id: 'history',     label: 'NOTIFICATIONS' },
-        { id: 'settings',    label: 'SETTINGS' }
+        { id: 'auto-jobs', label: `COMMAND${totalArmed > 0 ? ` (${totalArmed})` : ''}` },
+        { id: 'history', label: 'LOGS' },
+        { id: 'settings', label: 'ALERTS' }
     ];
 
-    // Button states
-    const canStartAllCourses = allCourses.some(c => !c.autoscan_active);
-    const canStopAllCourses = allCourses.some(c => c.autoscan_active);
-    const canStartAllActivities = allOrgs.some(o => !o.autoscan_active);
-    const canStopAllActivities = allOrgs.some(o => o.autoscan_active);
+    const renderTargetRow = (item, isOrg) => {
+        const id = isOrg ? item.id : item.gid;
+        const title = isOrg ? item.name : item.code;
+        const subtitle = isOrg
+            ? `${(item.activities || []).length} events`
+            : (item.name || item.group || '');
+        const isEditing = editingTarget === `${isOrg ? 'o' : 'c'}_${id}`;
+        const rowMode = getRowMode(id);
+        const accentColor = isOrg ? 'var(--accent)' : 'var(--primary)';
 
-    return (
-        <div style={{ display: 'flex', flexDirection: 'column', flex: 1, minHeight: 0, overflowY: 'auto', paddingBottom: '20px', position: 'relative' }}>
-            <div style={{ display: 'flex', borderBottom: '1px solid var(--grid-line)', marginBottom: '15px', flexShrink: 0, position: 'sticky', top: 0, zIndex: 10, background: '#050505', paddingTop: '10px' }}>
-                {TABS.map(t => (
-                    <div key={t.id}
-                        onClick={() => handleTabClick(t.id)}
-                        style={{
-                            flex: 1, textAlign: 'center', padding: '10px 4px',
-                            cursor: 'pointer', fontSize: 'clamp(0.6rem, 1.5vw, 0.75rem)', letterSpacing: '1px', whiteSpace: 'nowrap',
-                            color: tab === t.id ? 'var(--primary)' : 'var(--text-dim)',
-                            borderBottom: tab === t.id ? '2px solid var(--primary)' : 'none',
-                            fontWeight: tab === t.id ? 'bold' : 'normal',
-                            position: 'relative'
-                        }}
-                    >
-                        {t.label}
-                        {t.id === 'history' && unreadCount > 0 && tab !== 'history' && (
+        return (
+            <div
+                key={id}
+                style={{
+                    padding: '9px 11px',
+                    border: `1px solid ${isEditing ? accentColor : 'var(--grid-line)'}`,
+                    borderRadius: '5px',
+                    background: 'rgba(255,255,255,0.015)',
+                    marginBottom: '6px'
+                }}
+            >
+                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px' }}>
+                    <div style={{ minWidth: 0, flex: 1 }}>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
                             <span style={{
-                                position: 'absolute', top: '5px', right: '5px',
-                                background: '#f00', color: '#fff', fontSize: '0.6rem',
-                                borderRadius: '50%', width: '14px', height: '14px',
-                                display: 'flex', alignItems: 'center', justifyContent: 'center',
-                                fontWeight: 'bold'
-                            }}>
-                                {unreadCount}
+                                width: '6px', height: '6px', borderRadius: '50%',
+                                background: isOrg ? 'var(--accent)' : 'var(--primary)', opacity: 0.65, flexShrink: 0
+                            }} />
+                            <span style={{ fontWeight: 'bold', fontSize: '0.82rem', color: '#fff', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                                {title}
                             </span>
+                        </div>
+                        {subtitle && (
+                            <div style={{ fontSize: '0.66rem', color: '#777', marginLeft: '12px', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                                {subtitle}
+                            </div>
                         )}
                     </div>
-                ))}
-            </div>
 
-            {/* ===== AUTO JOBS TAB ===== */}
-            {tab === 'auto-jobs' && (
-                <div>
-                    {/* ACTIVE AUTO REGISTER JOBS */}
-                    {activeAutoRegJobs.map(job => {
-                        const gid = typeof job === 'object' ? job.gid : job;
-                        const courseCode = typeof job === 'object' ? job.code : 'GID';
-                        const courseName = typeof job === 'object' ? (job.name || job.group) : String(gid);
-
-                        return (
-                            <div key={gid} style={{ padding: '12px', marginBottom: '8px', borderRadius: '4px', display: 'flex', justifyContent: 'space-between', alignItems: 'center', border: '1px solid var(--grid-line)' }}>
-                                <div>
-                                    <div style={{ fontWeight: 'bold', fontSize: '0.9rem', color: '#0f0' }}>{`${courseCode} ${courseName}`}</div>
-                                    <div style={{ fontSize: '0.7rem', color: '#0f0', marginTop: '4px' }}>AUTO REGISTERING</div>
-                                </div>
-                                <button className="btn" disabled={arLoading === gid} style={{ borderColor: '#f00', color: '#f00', fontSize: '0.7rem', padding: '6px 12px', opacity: arLoading === gid ? 0.5 : 1 }} onClick={() => stopAutoRegister(gid, courseCode)}>
-                                    {arLoading === gid ? '...' : 'STOP'}
-                                </button>
-                            </div>
-                        );
-                    })}
-
-                    {/* AUTO REGISTER COURSEHUB REDIRECT */}
-                    <div style={{ marginBottom: '20px' }}>
-                        <button className="btn" style={{ width: '100%', borderColor: '#0f0', color: '#0f0', padding: '12px', fontSize: '0.8rem', fontWeight: 'bold' }} onClick={goToTools}>
-                            + FIND COURSE TO AUTOREGISTER (COURSEHUB)
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '5px', flexShrink: 0 }}>
+                        <button
+                            className="btn"
+                            title="Customize strategy for this target"
+                            onClick={() => setEditingTarget(isEditing ? null : `${isOrg ? 'o' : 'c'}_${id}`)}
+                            style={{
+                                padding: '4px 7px',
+                                fontSize: '0.58rem',
+                                borderColor: isEditing ? accentColor : 'rgba(255,255,255,0.12)',
+                                color: localConfig[id] ? accentColor : '#888',
+                                background: 'transparent'
+                            }}
+                        >
+                            {formatMode(rowMode)} ▾
+                        </button>
+                        <button
+                            className="btn"
+                            disabled={actionLoading === `autoscan_${id}`}
+                            onClick={() => activateSingleAutoscan(id, rowMode, isOrg)}
+                            style={{
+                                padding: '4px 10px',
+                                fontSize: '0.64rem',
+                                fontWeight: 'bold',
+                                borderColor: accentColor,
+                                color: accentColor,
+                                opacity: actionLoading === `autoscan_${id}` ? 0.5 : 1
+                            }}
+                        >
+                            {actionLoading === `autoscan_${id}` ? '...' : 'ARM'}
                         </button>
                     </div>
+                </div>
 
-                    {/* GLOBAL CONFIGURATION */}
-                    <div style={{ padding: '15px', border: '1px solid var(--grid-line)', borderRadius: '6px', marginBottom: '20px' }}>
-                        <div style={{ fontSize: '0.85rem', fontWeight: 'bold', color: 'var(--primary)', marginBottom: '10px' }}>GLOBAL CONFIGURATION</div>
-                        <div style={{ display: 'flex', flexDirection: 'column', gap: '8px', marginBottom: '15px' }}>
-                            <PillSelect 
-                                value={globalTrigger} 
+                {isEditing && (
+                    <div style={{ display: 'flex', gap: '6px', marginTop: '8px', paddingTop: '8px', borderTop: '1px dashed rgba(255,255,255,0.1)', flexWrap: 'wrap' }}>
+                        <PillSelect
+                            value={localConfig[id]?.trigger || globalTrigger}
+                            onChange={(v) => setLocalConfig(prev => ({ ...prev, [id]: { ...(prev[id] || {}), trigger: v } }))}
+                            options={[{ value: 'crowd', label: 'CROWD' }, { value: 'time', label: 'L. MINUTE' }]}
+                        />
+                        <PillSelect
+                            value={localConfig[id]?.auto || globalAuto}
+                            onChange={(v) => setLocalConfig(prev => ({ ...prev, [id]: { ...(prev[id] || {}), auto: v } }))}
+                            options={[{ value: 'onetime', label: 'ONCE' }, { value: 'permanent', label: 'ALWAYS' }]}
+                        />
+                    </div>
+                )}
+            </div>
+        );
+    };
+
+    return (
+        <div style={{ display: 'flex', flexDirection: 'column', flex: 1, minHeight: 0, overflowY: 'auto', paddingBottom: '24px', position: 'relative' }}>
+            {/* Top Segmented Control */}
+            <div style={{
+                display: 'flex', gap: '4px', padding: '4px', marginBottom: '12px',
+                border: '1px solid var(--grid-line)', borderRadius: '6px',
+                background: 'rgba(10,10,10,0.9)', position: 'sticky', top: 0, zIndex: 10, flexShrink: 0
+            }}>
+                {TABS.map(t => {
+                    const active = tab === t.id;
+                    return (
+                        <button
+                            key={t.id}
+                            className="btn"
+                            onClick={() => handleTabClick(t.id)}
+                            style={{
+                                flex: 1,
+                                padding: '7px 6px',
+                                fontSize: '0.68rem',
+                                letterSpacing: '0.8px',
+                                fontWeight: active ? 'bold' : 'normal',
+                                borderColor: active ? 'var(--primary)' : 'transparent',
+                                color: active ? 'var(--primary)' : '#888',
+                                background: active ? 'rgba(0, 243, 255, 0.1)' : 'transparent',
+                                position: 'relative'
+                            }}
+                        >
+                            {t.label}
+                            {t.id === 'history' && unreadCount > 0 && tab !== 'history' && (
+                                <span style={{
+                                    marginLeft: '5px', background: '#f00', color: '#fff', fontSize: '0.56rem',
+                                    borderRadius: '8px', padding: '0 5px', fontWeight: 'bold'
+                                }}>
+                                    {unreadCount}
+                                </span>
+                            )}
+                        </button>
+                    );
+                })}
+            </div>
+
+            {/* ===== COMMAND (AUTO JOBS) TAB ===== */}
+            {tab === 'auto-jobs' && (
+                <div style={{ display: 'flex', flexDirection: 'column', gap: '14px' }}>
+
+                    {/* Telemetry Summary Strip */}
+                    <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: '6px' }}>
+                        <div style={{ padding: '8px', border: '1px solid var(--grid-line)', borderRadius: '5px', textAlign: 'center', background: totalArmed > 0 ? 'rgba(0,243,255,0.05)' : 'rgba(255,255,255,0.01)' }}>
+                            <div style={{ fontSize: '1.05rem', fontWeight: 'bold', color: totalArmed > 0 ? 'var(--primary)' : '#555' }}>
+                                {activeClassJobs.length + activeOrgJobs.length}
+                            </div>
+                            <div style={{ fontSize: '0.56rem', color: '#888', letterSpacing: '0.8px' }}>AUTOSCANS</div>
+                        </div>
+                        <div style={{ padding: '8px', border: '1px solid var(--grid-line)', borderRadius: '5px', textAlign: 'center', background: activeAutoRegJobs.length > 0 ? 'rgba(0,255,0,0.05)' : 'rgba(255,255,255,0.01)' }}>
+                            <div style={{ fontSize: '1.05rem', fontWeight: 'bold', color: activeAutoRegJobs.length > 0 ? '#0f0' : '#555' }}>
+                                {activeAutoRegJobs.length}
+                            </div>
+                            <div style={{ fontSize: '0.56rem', color: '#888', letterSpacing: '0.8px' }}>AUTO-REG</div>
+                        </div>
+                        <div style={{ padding: '8px', border: '1px solid var(--grid-line)', borderRadius: '5px', textAlign: 'center', background: 'rgba(255,255,255,0.01)' }}>
+                            <div style={{ fontSize: '1.05rem', fontWeight: 'bold', color: '#ddd' }}>
+                                {allCourses.length}<span style={{ color: '#555' }}>/</span><span style={{ color: 'var(--accent)' }}>{allOrgs.length}</span>
+                            </div>
+                            <div style={{ fontSize: '0.56rem', color: '#888', letterSpacing: '0.8px' }}>CLASS / HOST</div>
+                        </div>
+                    </div>
+
+                    {/* Active Queue (Armed Autoscans + Auto-Register) */}
+                    {totalArmed > 0 && (
+                        <div style={{ padding: '10px', border: '1px solid rgba(0,243,255,0.3)', borderRadius: '6px', background: 'rgba(0,243,255,0.03)' }}>
+                            <div style={{ fontSize: '0.68rem', fontWeight: 'bold', color: 'var(--primary)', letterSpacing: '1px', marginBottom: '8px', display: 'flex', alignItems: 'center', gap: '6px' }}>
+                                <span style={{ width: '6px', height: '6px', borderRadius: '50%', background: '#0f0', boxShadow: '0 0 6px #0f0' }} />
+                                ARMED &amp; MONITORING ({totalArmed})
+                            </div>
+
+                            {activeAutoRegJobs.map(job => {
+                                const gid = typeof job === 'object' ? job.gid : job;
+                                const courseCode = typeof job === 'object' ? job.code : 'GID';
+                                const courseName = typeof job === 'object' ? (job.name || job.group) : String(gid);
+                                return (
+                                    <div key={`ar_${gid}`} style={{ padding: '8px 10px', marginBottom: '6px', borderRadius: '4px', display: 'flex', justifyContent: 'space-between', alignItems: 'center', border: '1px solid rgba(0,255,0,0.3)', background: 'rgba(0,255,0,0.04)' }}>
+                                        <div style={{ minWidth: 0 }}>
+                                            <div style={{ fontWeight: 'bold', fontSize: '0.82rem', color: '#0f0' }}>{courseCode} {courseName}</div>
+                                            <div style={{ fontSize: '0.6rem', color: '#0f0', opacity: 0.8 }}>COURSEHUB • AUTO REGISTERING</div>
+                                        </div>
+                                        <button className="btn" disabled={arLoading === gid} style={{ borderColor: '#f55', color: '#f55', fontSize: '0.62rem', padding: '4px 10px' }} onClick={() => stopAutoRegister(gid, courseCode)}>
+                                            {arLoading === gid ? '...' : 'STOP'}
+                                        </button>
+                                    </div>
+                                );
+                            })}
+
+                            {activeClassJobs.map(c => (
+                                <div key={`ac_${c.gid}`} style={{ padding: '8px 10px', marginBottom: '6px', borderRadius: '4px', display: 'flex', justifyContent: 'space-between', alignItems: 'center', border: '1px solid rgba(0,243,255,0.25)', background: 'rgba(0,0,0,0.35)' }}>
+                                    <div style={{ minWidth: 0 }}>
+                                        <div style={{ fontWeight: 'bold', fontSize: '0.82rem', color: '#fff' }}>
+                                            {c.code} <span style={{ color: '#999', fontWeight: 'normal', fontSize: '0.72rem' }}>{c.group || c.name}</span>
+                                        </div>
+                                        <div style={{ fontSize: '0.6rem', color: 'var(--primary)', fontWeight: 'bold', marginTop: '2px' }}>
+                                            CLASS • {formatMode(c.autoscan_mode)}
+                                        </div>
+                                    </div>
+                                    <button className="btn" disabled={actionLoading === `cancel_autoscan_${c.gid}`} style={{ borderColor: '#f55', color: '#f55', fontSize: '0.62rem', padding: '4px 10px' }} onClick={() => onCancelJob(c.gid, false)}>
+                                        {actionLoading === `cancel_autoscan_${c.gid}` ? '...' : 'STOP'}
+                                    </button>
+                                </div>
+                            ))}
+
+                            {activeOrgJobs.map(o => (
+                                <div key={`ao_${o.id}`} style={{ padding: '8px 10px', marginBottom: '6px', borderRadius: '4px', display: 'flex', justifyContent: 'space-between', alignItems: 'center', border: '1px solid rgba(255,158,0,0.25)', background: 'rgba(0,0,0,0.35)' }}>
+                                    <div style={{ minWidth: 0 }}>
+                                        <div style={{ fontWeight: 'bold', fontSize: '0.82rem', color: '#fff' }}>{o.name}</div>
+                                        <div style={{ fontSize: '0.6rem', color: 'var(--accent)', fontWeight: 'bold', marginTop: '2px' }}>
+                                            HOST • {formatMode(o.autoscan_mode)}
+                                        </div>
+                                    </div>
+                                    <button className="btn" disabled={actionLoading === `cancel_autoscan_${o.id}`} style={{ borderColor: '#f55', color: '#f55', fontSize: '0.62rem', padding: '4px 10px' }} onClick={() => onCancelJob(o.id, true)}>
+                                        {actionLoading === `cancel_autoscan_${o.id}` ? '...' : 'STOP'}
+                                    </button>
+                                </div>
+                            ))}
+                        </div>
+                    )}
+
+                    {/* Strategy & Batch Controls */}
+                    <div style={{ padding: '12px', border: '1px solid var(--grid-line)', borderRadius: '6px', background: 'rgba(255,255,255,0.02)' }}>
+                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '8px' }}>
+                            <span style={{ fontSize: '0.72rem', fontWeight: 'bold', color: 'var(--primary)', letterSpacing: '1px' }}>DEFAULT STRATEGY</span>
+                            <button className="btn" onClick={goToTools} style={{ padding: '3px 8px', fontSize: '0.6rem', borderColor: '#0f0', color: '#0f0' }}>
+                                + AUTO-REGISTER (COURSEHUB)
+                            </button>
+                        </div>
+
+                        <div style={{ display: 'flex', flexDirection: 'column', gap: '6px', marginBottom: '10px' }}>
+                            <PillSelect
+                                value={globalTrigger}
                                 onChange={setGlobalTrigger}
-                                options={[{value:'crowd', label:'CROWD'}, {value:'time', label:'L. MINUTE'}]}
+                                options={[
+                                    { value: 'crowd', label: 'CROWD TRIGGER' },
+                                    { value: 'time', label: 'LAST MINUTE' }
+                                ]}
                             />
-                            <PillSelect 
-                                value={globalAuto} 
+                            <PillSelect
+                                value={globalAuto}
                                 onChange={setGlobalAuto}
-                                options={[{value:'onetime', label:'ONE TIME'}, {value:'permanent', label:'PERMANENT'}]}
+                                options={[
+                                    { value: 'onetime', label: 'ONE TIME' },
+                                    { value: 'permanent', label: 'PERMANENT (EVERY SESSION)' }
+                                ]}
                             />
                         </div>
-                        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '8px' }}>
-                            <button 
-                                className="btn" disabled={actionLoadingGlobal || !canStartAllCourses}
-                                style={{ borderColor: '#0f0', color: '#0f0', padding: '8px 4px', fontSize: '0.65rem', fontWeight: 'bold', opacity: (actionLoadingGlobal || !canStartAllCourses) ? 0.3 : 1 }}
+
+                        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '6px' }}>
+                            <button
+                                className="btn"
+                                disabled={actionLoadingGlobal || inactiveCourses.length === 0}
+                                style={{ borderColor: '#0f0', color: '#0f0', padding: '7px 4px', fontSize: '0.62rem', fontWeight: 'bold', opacity: (actionLoadingGlobal || inactiveCourses.length === 0) ? 0.3 : 1 }}
                                 onClick={activateGlobalCourses}
                             >
-                                START ALL COURSES
+                                ARM ALL CLASSES ({inactiveCourses.length})
                             </button>
-                            <button 
-                                className="btn" disabled={actionLoadingGlobal || !canStartAllActivities}
-                                style={{ borderColor: '#0f0', color: '#0f0', padding: '8px 4px', fontSize: '0.65rem', fontWeight: 'bold', opacity: (actionLoadingGlobal || !canStartAllActivities) ? 0.3 : 1 }}
-                                onClick={activateGlobalActivities}
-                            >
-                                START ALL ACTIVITIES
-                            </button>
-                            <button 
-                                className="btn" disabled={actionLoadingGlobal || !canStopAllCourses}
-                                style={{ borderColor: '#f00', color: '#f00', padding: '8px 4px', fontSize: '0.65rem', fontWeight: 'bold', opacity: (actionLoadingGlobal || !canStopAllCourses) ? 0.3 : 1 }}
+                            <button
+                                className="btn"
+                                disabled={actionLoadingGlobal || activeClassJobs.length === 0}
+                                style={{ borderColor: '#f55', color: '#f55', padding: '7px 4px', fontSize: '0.62rem', fontWeight: 'bold', opacity: (actionLoadingGlobal || activeClassJobs.length === 0) ? 0.3 : 1 }}
                                 onClick={deactivateGlobalCourses}
                             >
-                                STOP ALL COURSES
+                                DISARM CLASSES ({activeClassJobs.length})
                             </button>
-                            <button 
-                                className="btn" disabled={actionLoadingGlobal || !canStopAllActivities}
-                                style={{ borderColor: '#f00', color: '#f00', padding: '8px 4px', fontSize: '0.65rem', fontWeight: 'bold', opacity: (actionLoadingGlobal || !canStopAllActivities) ? 0.3 : 1 }}
+                            <button
+                                className="btn"
+                                disabled={actionLoadingGlobal || inactiveOrgs.length === 0}
+                                style={{ borderColor: 'var(--accent)', color: 'var(--accent)', padding: '7px 4px', fontSize: '0.62rem', fontWeight: 'bold', opacity: (actionLoadingGlobal || inactiveOrgs.length === 0) ? 0.3 : 1 }}
+                                onClick={activateGlobalActivities}
+                            >
+                                ARM ALL HOSTS ({inactiveOrgs.length})
+                            </button>
+                            <button
+                                className="btn"
+                                disabled={actionLoadingGlobal || activeOrgJobs.length === 0}
+                                style={{ borderColor: '#f55', color: '#f55', padding: '7px 4px', fontSize: '0.62rem', fontWeight: 'bold', opacity: (actionLoadingGlobal || activeOrgJobs.length === 0) ? 0.3 : 1 }}
                                 onClick={deactivateGlobalActivities}
                             >
-                                STOP ALL ACTIVITIES
+                                DISARM HOSTS ({activeOrgJobs.length})
                             </button>
                         </div>
                     </div>
 
-                    {/* REGISTERED COURSES LIST */}
-                    <div style={{ fontSize: '0.75rem', color: 'var(--primary)', marginBottom: '10px', fontWeight: 'bold' }}>REGISTERED COURSES</div>
-                    {allCourses.length === 0 && <div style={{ color: '#555', fontSize: '0.8rem', textAlign: 'center', padding: '20px' }}>No courses registered.</div>}
-                    
-                    {allCourses.map(c => (
-                        <div key={c.gid} style={{ padding: '10px', border: '1px solid var(--grid-line)', borderRadius: '4px', marginBottom: '8px' }}>
-                            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: c.autoscan_active ? '0' : '8px' }}>
-                                <div>
-                                    <div style={{ fontWeight: 'bold', fontSize: '0.85rem' }}>{c.code} {c.name || c.group}</div>
-                                    {c.autoscan_active && (
-                                        <div style={{ fontSize: '0.6rem', color: 'var(--primary)', marginTop: '2px', fontWeight: 'bold' }}>
-                                            {formatMode(c.autoscan_mode)}
-                                        </div>
-                                    )}
-                                </div>
-                                {c.autoscan_active ? (
-                                    <button 
-                                        className="btn" 
-                                        disabled={actionLoading === `cancel_autoscan_${c.gid}`}
-                                        style={{ borderColor: '#f00', color: '#f00', padding: '4px 10px', fontSize: '0.65rem', opacity: actionLoading === `cancel_autoscan_${c.gid}` ? 0.5 : 1 }} 
-                                        onClick={() => onCancelJob(c.gid, false)}
-                                    >
-                                        STOP
-                                    </button>
-                                ) : (
-                                    <span style={{ fontSize: '0.65rem', color: '#888' }}>INACTIVE</span>
-                                )}
-                            </div>
-                            
-                            {!c.autoscan_active && (
-                                <div style={{ display: 'flex', gap: '8px', alignItems: 'stretch' }}>
-                                    <div style={{ flex: 1, display: 'flex', flexDirection: 'column', gap: '4px' }}>
-                                        <div style={{ display: 'flex', gap: '4px', height: '100%' }}>
-                                            <PillSelect 
-                                                value={localConfig[c.gid]?.trigger || 'crowd'} 
-                                                onChange={(v) => setLocalConfig({...localConfig, [c.gid]: {...(localConfig[c.gid]||{}), trigger: v}})}
-                                                options={[{value:'crowd', label:'CROWD'}, {value:'time', label:'L. MINUTE'}]}
-                                            />
-                                            <PillSelect 
-                                                value={localConfig[c.gid]?.auto || 'onetime'} 
-                                                onChange={(v) => setLocalConfig({...localConfig, [c.gid]: {...(localConfig[c.gid]||{}), auto: v}})}
-                                                options={[{value:'onetime', label:'ONE TIME'}, {value:'permanent', label:'PERMANENT'}]}
-                                            />
-                                        </div>
-                                    </div>
-                                    <button 
-                                        className="btn" 
-                                        disabled={actionLoading === `autoscan_${c.gid}`}
-                                        style={{ borderColor: 'var(--accent)', color: 'var(--accent)', padding: '0 12px', fontSize: '0.65rem', display: 'flex', alignItems: 'center', opacity: actionLoading === `autoscan_${c.gid}` ? 0.5 : 1 }} 
-                                        onClick={() => activateSingleAutoscan(c.gid, `${localConfig[c.gid]?.trigger || 'crowd'}_${localConfig[c.gid]?.auto || 'onetime'}`, false)}
-                                    >
-                                        START
-                                    </button>
-                                </div>
-                            )}
+                    {/* Quick-Arm Inactive Classes */}
+                    <div>
+                        <div style={{ fontSize: '0.7rem', color: 'var(--primary)', marginBottom: '6px', fontWeight: 'bold', letterSpacing: '0.8px' }}>
+                            CLASSES READY TO ARM ({inactiveCourses.length})
                         </div>
-                    ))}
-
-                    {/* FOLLOWED ACTIVITIES LIST */}
-                    <div style={{ fontSize: '0.75rem', color: 'var(--accent)', marginTop: '20px', marginBottom: '10px', fontWeight: 'bold' }}>FOLLOWED ACTIVITIES</div>
-                    {allOrgs.length === 0 && <div style={{ color: '#555', fontSize: '0.8rem', textAlign: 'center', padding: '20px' }}>No followed activities.</div>}
-                    
-                    {allOrgs.map(o => (
-                        <div key={o.id} style={{ padding: '10px', border: '1px solid var(--grid-line)', borderRadius: '4px', marginBottom: '8px' }}>
-                            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: o.autoscan_active ? '0' : '8px' }}>
-                                <div>
-                                    <div style={{ fontWeight: 'bold', fontSize: '0.85rem' }}>{o.name}</div>
-                                    {o.autoscan_active && (
-                                        <div style={{ fontSize: '0.6rem', color: 'var(--accent)', marginTop: '2px', fontWeight: 'bold' }}>
-                                            {formatMode(o.autoscan_mode)}
-                                        </div>
-                                    )}
-                                </div>
-                                {o.autoscan_active ? (
-                                    <button 
-                                        className="btn" 
-                                        disabled={actionLoading === `cancel_autoscan_${o.id}`}
-                                        style={{ borderColor: '#f00', color: '#f00', padding: '4px 10px', fontSize: '0.65rem', opacity: actionLoading === `cancel_autoscan_${o.id}` ? 0.5 : 1 }} 
-                                        onClick={() => onCancelJob(o.id, true)}
-                                    >
-                                        STOP
-                                    </button>
-                                ) : (
-                                    <span style={{ fontSize: '0.65rem', color: '#888' }}>INACTIVE</span>
-                                )}
+                        {allCourses.length === 0 ? (
+                            <div style={{ color: '#555', fontSize: '0.76rem', textAlign: 'center', padding: '14px', border: '1px dashed var(--grid-line)', borderRadius: '4px' }}>
+                                No registered courses found.
                             </div>
-                            
-                            {!o.autoscan_active && (
-                                <div style={{ display: 'flex', gap: '8px', alignItems: 'stretch' }}>
-                                    <div style={{ flex: 1, display: 'flex', flexDirection: 'column', gap: '4px' }}>
-                                        <div style={{ display: 'flex', gap: '4px', height: '100%' }}>
-                                            <PillSelect 
-                                                value={localConfig[o.id]?.trigger || 'crowd'} 
-                                                onChange={(v) => setLocalConfig({...localConfig, [o.id]: {...(localConfig[o.id]||{}), trigger: v}})}
-                                                options={[{value:'crowd', label:'CROWD'}, {value:'time', label:'L. MINUTE'}]}
-                                            />
-                                            <PillSelect 
-                                                value={localConfig[o.id]?.auto || 'onetime'} 
-                                                onChange={(v) => setLocalConfig({...localConfig, [o.id]: {...(localConfig[o.id]||{}), auto: v}})}
-                                                options={[{value:'onetime', label:'ONE TIME'}, {value:'permanent', label:'PERMANENT'}]}
-                                            />
-                                        </div>
-                                    </div>
-                                    <button 
-                                        className="btn" 
-                                        disabled={actionLoading === `autoscan_${o.id}`}
-                                        style={{ borderColor: 'var(--accent)', color: 'var(--accent)', padding: '0 12px', fontSize: '0.65rem', display: 'flex', alignItems: 'center', opacity: actionLoading === `autoscan_${o.id}` ? 0.5 : 1 }} 
-                                        onClick={() => activateSingleAutoscan(o.id, `${localConfig[o.id]?.trigger || 'crowd'}_${localConfig[o.id]?.auto || 'onetime'}`, true)}
-                                    >
-                                        START
-                                    </button>
-                                </div>
-                            )}
-                        </div>
-                    ))}
+                        ) : inactiveCourses.length === 0 ? (
+                            <div style={{ color: '#0f0', fontSize: '0.72rem', textAlign: 'center', padding: '10px', border: '1px dashed rgba(0,255,0,0.2)', borderRadius: '4px' }}>
+                                All registered courses are currently armed above.
+                            </div>
+                        ) : (
+                            inactiveCourses.map(c => renderTargetRow(c, false))
+                        )}
+                    </div>
 
+                    {/* Quick-Arm Inactive Followed Hosts */}
+                    <div>
+                        <div style={{ fontSize: '0.7rem', color: 'var(--accent)', marginBottom: '6px', fontWeight: 'bold', letterSpacing: '0.8px' }}>
+                            ACTIVITY HOSTS READY TO ARM ({inactiveOrgs.length})
+                        </div>
+                        {allOrgs.length === 0 ? (
+                            <div style={{ color: '#555', fontSize: '0.76rem', textAlign: 'center', padding: '14px', border: '1px dashed var(--grid-line)', borderRadius: '4px' }}>
+                                No followed activity hosts yet. Open the Activities tab to auto-detect hosts from your QR logs.
+                            </div>
+                        ) : inactiveOrgs.length === 0 ? (
+                            <div style={{ color: 'var(--accent)', fontSize: '0.72rem', textAlign: 'center', padding: '10px', border: '1px dashed rgba(255,158,0,0.2)', borderRadius: '4px' }}>
+                                All followed activity hosts are armed above.
+                            </div>
+                        ) : (
+                            inactiveOrgs.map(o => renderTargetRow(o, true))
+                        )}
+                    </div>
                 </div>
             )}
 
-            {/* ===== NOTIFICATIONS TAB ===== */}
+            {/* ===== NOTIFICATIONS (LOGS) TAB ===== */}
             {tab === 'history' && (
-                <div style={{ marginTop: 0 }}>
-                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '10px' }}>
-                        <div style={{ fontSize: '0.75rem', color: 'var(--primary)', fontWeight: 'bold' }}>NOTIFICATIONS</div>
+                <div>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '10px', gap: '8px', flexWrap: 'wrap' }}>
+                        <div style={{ display: 'flex', gap: '4px' }}>
+                            {[
+                                { id: 'all', label: `ALL (${notifications.length})` },
+                                { id: 'success', label: 'SUCCESS' },
+                                { id: 'fail', label: 'FAILED' }
+                            ].map(f => (
+                                <button
+                                    key={f.id}
+                                    className="btn"
+                                    onClick={() => setNotifFilter(f.id)}
+                                    style={{
+                                        padding: '4px 8px',
+                                        fontSize: '0.6rem',
+                                        borderColor: notifFilter === f.id ? 'var(--primary)' : 'var(--grid-line)',
+                                        color: notifFilter === f.id ? 'var(--primary)' : '#888'
+                                    }}
+                                >
+                                    {f.label}
+                                </button>
+                            ))}
+                        </div>
                         {notifications.length > 0 && (
-                            <button className="btn" disabled={clearLoading} style={{ color: '#888', border: 'none', background: 'transparent', fontSize: '0.65rem', padding: '2px 8px', letterSpacing: '1px', boxShadow: 'none' }} onClick={onClearAllNotifs}>
+                            <button className="btn" disabled={clearLoading} style={{ color: '#888', borderColor: 'var(--grid-line)', fontSize: '0.6rem', padding: '4px 8px' }} onClick={onClearAllNotifs}>
                                 {clearLoading ? 'CLEARING...' : 'CLEAR ALL'}
                             </button>
                         )}
                     </div>
-                    {notifications.length === 0 
-                        ? <div style={{ textAlign: 'center', color: '#555', fontSize: '0.8rem', padding: '20px' }}>NO NOTIFICATIONS</div> 
-                        : notifications.map(n => (
-                            <SwipeableNotification 
-                                key={n.id} 
-                                n={n} 
-                                formatMode={formatMode} 
-                                fmtDate={fmtDate} 
-                                onDismiss={onDismissNotif} 
+
+                    {notifications.length > 0 && (
+                        <div style={{ fontSize: '0.6rem', color: '#666', marginBottom: '8px' }}>
+                            Tap card to expand details • Swipe right to dismiss
+                        </div>
+                    )}
+
+                    {filteredNotifs.length === 0 ? (
+                        <div style={{ textAlign: 'center', color: '#555', fontSize: '0.8rem', padding: '24px', border: '1px dashed var(--grid-line)', borderRadius: '4px' }}>
+                            NO LOGS MATCHING FILTER
+                        </div>
+                    ) : (
+                        filteredNotifs.map(n => (
+                            <SwipeableNotification
+                                key={n.id}
+                                n={n}
+                                formatMode={formatMode}
+                                fmtDate={fmtDate}
+                                onDismiss={onDismissNotif}
                             />
                         ))
-                    }
-                </div>
-            )}
-
-            {/* ===== SETTINGS TAB ===== */}
-            {tab === 'settings' && (
-                <div style={{ padding: '15px', border: '1px solid var(--grid-line)', borderRadius: '6px' }}>
-                    <div style={{ fontSize: '0.85rem', fontWeight: 'bold', color: 'var(--primary)', marginBottom: '15px' }}>NOTIFICATION SETTINGS</div>
-                    {settingsLoading && !vapidKey ? <div style={{ color: '#888', fontSize: '0.8rem' }}>Loading settings...</div> : (
-                        <div style={{ display: 'flex', flexDirection: 'column', gap: '15px' }}>
-                            <label style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', color: '#ccc', fontSize: '0.85rem' }}>
-                                <span>Enable Notifications Globally</span>
-                                <label className="switch">
-                                    <input type="checkbox" checked={userSettings.notif_enabled} onChange={e => handleSettingChange('notif_enabled', e.target.checked)} />
-                                    <span className="slider"></span>
-                                </label>
-                            </label>
-                            
-                            <label style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', color: userSettings.notif_enabled ? '#ccc' : '#555', fontSize: '0.85rem' }}>
-                                <span>Enable Push Notification</span>
-                                <label className="switch">
-                                    <input type="checkbox" disabled={!userSettings.notif_enabled} checked={userSettings.notif_push_enabled} onChange={e => handleSettingChange('notif_push_enabled', e.target.checked)} />
-                                    <span className="slider"></span>
-                                </label>
-                            </label>
-
-                            <hr style={{ borderTop: '1px solid var(--grid-line)', margin: '5px 0' }}/>
-
-                            <label style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', color: userSettings.notif_enabled ? '#ccc' : '#555', fontSize: '0.85rem' }}>
-                                <span>Autojob Results</span>
-                                <label className="switch">
-                                    <input type="checkbox" disabled={!userSettings.notif_enabled} checked={userSettings.notif_autojobs} onChange={e => handleSettingChange('notif_autojobs', e.target.checked)} />
-                                    <span className="slider"></span>
-                                </label>
-                            </label>
-
-                            <label style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', color: userSettings.notif_enabled ? '#ccc' : '#555', fontSize: '0.85rem' }}>
-                                <span>Daily Schedule Reminder</span>
-                                <label className="switch">
-                                    <input type="checkbox" disabled={!userSettings.notif_enabled} checked={userSettings.notif_daily} onChange={e => handleSettingChange('notif_daily', e.target.checked)} />
-                                    <span className="slider"></span>
-                                </label>
-                            </label>
-
-                            <label style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', color: userSettings.notif_enabled ? '#ccc' : '#555', fontSize: '0.85rem' }}>
-                                <span>Class Reminder</span>
-                                <label className="switch">
-                                    <input type="checkbox" disabled={!userSettings.notif_enabled} checked={userSettings.notif_class_awareness} onChange={e => handleSettingChange('notif_class_awareness', e.target.checked)} />
-                                    <span className="slider"></span>
-                                </label>
-                            </label>
-
-                            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', opacity: (!userSettings.notif_enabled || !userSettings.notif_class_awareness) ? 0.5 : 1 }}>
-                                <span style={{ color: '#ccc', fontSize: '0.85rem' }}>Minutes before class to remind</span>
-                                <select 
-                                    disabled={!userSettings.notif_enabled || !userSettings.notif_class_awareness}
-                                    value={userSettings.notif_awareness_time} 
-                                    onChange={e => handleSettingChange('notif_awareness_time', Number(e.target.value))}
-                                    className="t-input" style={{ width: '80px', padding: '4px', textAlign: 'center', backgroundColor: '#111', color: '#00f3ff', border: '1px solid #00f3ff', borderRadius: '4px' }}
-                                >
-                                    <option value={15}>15</option>
-                                    <option value={30}>30</option>
-                                    <option value={60}>60</option>
-                                    <option value={120}>120</option>
-                                </select>
-                            </div>
-
-                            </div>
-
                     )}
                 </div>
             )}
 
+            {/* ===== SETTINGS (ALERTS) TAB ===== */}
+            {tab === 'settings' && (
+                <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
+                    {settingsLoading && !vapidKey ? (
+                        <div style={{ color: '#888', fontSize: '0.8rem', padding: '16px', textAlign: 'center' }}>Loading alert preferences...</div>
+                    ) : (
+                        <>
+                            <div style={{ padding: '14px', border: '1px solid var(--grid-line)', borderRadius: '6px', display: 'flex', flexDirection: 'column', gap: '14px' }}>
+                                <div style={{ fontSize: '0.72rem', fontWeight: 'bold', color: 'var(--primary)', letterSpacing: '1px' }}>MASTER CHANNELS</div>
+
+                                <label style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', color: '#ddd', fontSize: '0.82rem' }}>
+                                    <div>
+                                        <div>Enable Notifications Globally</div>
+                                        <div style={{ fontSize: '0.64rem', color: '#666' }}>Master toggle for logs and push alerts</div>
+                                    </div>
+                                    <label className="switch">
+                                        <input type="checkbox" checked={userSettings.notif_enabled} onChange={e => handleSettingChange('notif_enabled', e.target.checked)} />
+                                        <span className="slider"></span>
+                                    </label>
+                                </label>
+
+                                <label style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', color: userSettings.notif_enabled ? '#ddd' : '#555', fontSize: '0.82rem' }}>
+                                    <div>
+                                        <div>Browser Push Notifications</div>
+                                        <div style={{ fontSize: '0.64rem', color: '#666' }}>Deliver alerts directly to this device</div>
+                                    </div>
+                                    <label className="switch">
+                                        <input type="checkbox" disabled={!userSettings.notif_enabled} checked={userSettings.notif_push_enabled} onChange={e => handleSettingChange('notif_push_enabled', e.target.checked)} />
+                                        <span className="slider"></span>
+                                    </label>
+                                </label>
+                            </div>
+
+                            <div style={{ padding: '14px', border: '1px solid var(--grid-line)', borderRadius: '6px', display: 'flex', flexDirection: 'column', gap: '14px' }}>
+                                <div style={{ fontSize: '0.72rem', fontWeight: 'bold', color: 'var(--primary)', letterSpacing: '1px' }}>AUTOMATION &amp; REMINDERS</div>
+
+                                <label style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', color: userSettings.notif_enabled ? '#ddd' : '#555', fontSize: '0.82rem' }}>
+                                    <span>Autojob Scan Results</span>
+                                    <label className="switch">
+                                        <input type="checkbox" disabled={!userSettings.notif_enabled} checked={userSettings.notif_autojobs} onChange={e => handleSettingChange('notif_autojobs', e.target.checked)} />
+                                        <span className="slider"></span>
+                                    </label>
+                                </label>
+
+                                <label style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', color: userSettings.notif_enabled ? '#ddd' : '#555', fontSize: '0.82rem' }}>
+                                    <span>Daily Schedule Digest</span>
+                                    <label className="switch">
+                                        <input type="checkbox" disabled={!userSettings.notif_enabled} checked={userSettings.notif_daily} onChange={e => handleSettingChange('notif_daily', e.target.checked)} />
+                                        <span className="slider"></span>
+                                    </label>
+                                </label>
+
+                                <label style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', color: userSettings.notif_enabled ? '#ddd' : '#555', fontSize: '0.82rem' }}>
+                                    <span>Pre-Class Awareness Reminder</span>
+                                    <label className="switch">
+                                        <input type="checkbox" disabled={!userSettings.notif_enabled} checked={userSettings.notif_class_awareness} onChange={e => handleSettingChange('notif_class_awareness', e.target.checked)} />
+                                        <span className="slider"></span>
+                                    </label>
+                                </label>
+
+                                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', opacity: (!userSettings.notif_enabled || !userSettings.notif_class_awareness) ? 0.45 : 1 }}>
+                                    <span style={{ color: '#ccc', fontSize: '0.8rem' }}>Lead Time Before Class</span>
+                                    <div style={{ display: 'flex', gap: '4px' }}>
+                                        {[15, 30, 60, 120].map(m => {
+                                            const active = Number(userSettings.notif_awareness_time) === m;
+                                            return (
+                                                <button
+                                                    key={m}
+                                                    className="btn"
+                                                    disabled={!userSettings.notif_enabled || !userSettings.notif_class_awareness}
+                                                    onClick={() => handleSettingChange('notif_awareness_time', m)}
+                                                    style={{
+                                                        padding: '4px 8px',
+                                                        fontSize: '0.62rem',
+                                                        borderColor: active ? 'var(--primary)' : 'var(--grid-line)',
+                                                        color: active ? 'var(--primary)' : '#888',
+                                                        background: active ? 'rgba(0,243,255,0.1)' : 'transparent'
+                                                    }}
+                                                >
+                                                    {m}m
+                                                </button>
+                                            );
+                                        })}
+                                    </div>
+                                </div>
+                            </div>
+                        </>
+                    )}
+                </div>
+            )}
         </div>
     );
 }

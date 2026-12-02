@@ -376,8 +376,11 @@ export default function Dashboard() {
       };
   }, [user?.timetable, selectedCourse?.gid, activeTab, fetchLiveClassStats]);
 
-  // H. Today's Events Feed (loaded once when Activities tab is opened, refreshable manually)
+  // H. Today's Events & Activity Auto-Discovery (loaded when Activities tab is opened)
   const eventsFetchedRef = useRef(false);
+  const [discoveredHosts, setDiscoveredHosts] = useState([]);
+  const [discoveringHosts, setDiscoveringHosts] = useState(false);
+
   const fetchTodaysEvents = useCallback(async () => {
       if (!user?.matric) return;
       setLoadingEvents(true);
@@ -388,12 +391,35 @@ export default function Dashboard() {
       finally { setLoadingEvents(false); }
   }, [user?.matric]);
 
+  const discoverMyActivities = useCallback(async (forceAutoFollow = false) => {
+      if (!user?.matric) return;
+      setDiscoveringHosts(true);
+      try {
+          const q = `/activities_discover?matric=${encodeURIComponent(user.matric)}${forceAutoFollow ? '&auto_follow=1' : ''}`;
+          const res = await api.get(q);
+          if (res && !res.error) {
+              setDiscoveredHosts(Array.isArray(res.discovered) ? res.discovered : []);
+              if (Array.isArray(res.auto_followed) && res.auto_followed.length > 0) {
+                  setUser(prev => {
+                      if (!prev) return null;
+                      const merged = Array.from(new Set([...(prev.following || []).map(String), ...res.auto_followed.map(String)]));
+                      return { ...prev, following: merged };
+                  });
+                  showToast(`Auto-added ${res.auto_followed.length} activity host(s) from your QR logs`, "success");
+                  fetchTodaysEvents();
+              }
+          }
+      } catch (e) {}
+      finally { setDiscoveringHosts(false); }
+  }, [user?.matric, setUser, showToast, fetchTodaysEvents]);
+
   useEffect(() => {
       if (activeTab === 'org' && !eventsFetchedRef.current) {
           eventsFetchedRef.current = true;
           fetchTodaysEvents();
+          discoverMyActivities(false);
       }
-  }, [activeTab, fetchTodaysEvents]);
+  }, [activeTab, fetchTodaysEvents, discoverMyActivities]);
 
   // =========================================================================
   // 3. CORE ACTIONS
@@ -774,6 +800,53 @@ export default function Dashboard() {
           ) : (
               <>
                   <OrgSearchView onPreview={previewOrg} />
+                  {(discoveringHosts || discoveredHosts.some(h => !h.following)) && (
+                      <div style={{
+                          margin: '0 10px 14px',
+                          padding: '10px 12px',
+                          border: '1px solid rgba(255, 158, 0, 0.3)',
+                          borderRadius: '6px',
+                          background: 'rgba(255, 158, 0, 0.04)'
+                      }}>
+                          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: discoveredHosts.some(h => !h.following) ? '8px' : '0' }}>
+                              <span style={{ fontSize: '0.68rem', fontWeight: 'bold', letterSpacing: '1px', color: 'var(--accent)' }}>
+                                  {discoveringHosts ? 'SCANNING YOUR QR LOGS FOR HOSTS...' : `DETECTED FROM YOUR QR LOGS (${discoveredHosts.filter(h => !h.following).length} NEW)`}
+                              </span>
+                              {!discoveringHosts && discoveredHosts.some(h => !h.following) && (
+                                  <button
+                                      className="btn"
+                                      onClick={() => discoverMyActivities(true)}
+                                      style={{ padding: '3px 8px', fontSize: '0.6rem', borderColor: '#0f0', color: '#0f0' }}
+                                  >
+                                      + FOLLOW ALL
+                                  </button>
+                              )}
+                          </div>
+                          {!discoveringHosts && discoveredHosts.filter(h => !h.following).length > 0 && (
+                              <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px' }}>
+                                  {discoveredHosts.filter(h => !h.following).slice(0, 6).map(h => (
+                                      <button
+                                          key={h.id}
+                                          className="btn"
+                                          disabled={actionLoading === `follow_${h.id}`}
+                                          onClick={() => followOrg(h.id)}
+                                          title={h.latest_event ? `Latest: ${h.latest_event} (${h.latest_date})` : h.name}
+                                          style={{
+                                              padding: '4px 8px',
+                                              fontSize: '0.64rem',
+                                              borderColor: 'rgba(255,158,0,0.45)',
+                                              color: '#fff',
+                                              background: 'rgba(0,0,0,0.4)',
+                                              textTransform: 'none'
+                                          }}
+                                      >
+                                          + {h.name}
+                                      </button>
+                                  ))}
+                              </div>
+                          )}
+                      </div>
+                  )}
                   <TodaysEvents
                       eventsData={todaysEvents}
                       loading={loadingEvents}
@@ -894,49 +967,78 @@ export default function Dashboard() {
       />
 
       {/* 9. STUDENT PROFILE MODAL */}
-      <Modal title="STUDENT PROFILE" isOpen={showProfile} onClose={closeCurrentLevel} maxWidth="420px">
-          <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '12px', padding: '6px 0' }}>
-              <div style={{ width: '96px', height: '96px', borderRadius: '50%', overflow: 'hidden', border: '2px solid var(--primary)', background: '#111' }}>
-                  <img
-                      src={`https://studentphotos.unimas.my/${user.matric}.jpg`}
-                      alt={user.name}
-                      style={{ width: '100%', height: '100%', objectFit: 'cover' }}
-                      onError={(e) => { e.target.style.display = 'none'; }}
-                  />
-              </div>
-              <div style={{ textAlign: 'center' }}>
-                  <div style={{ fontSize: '1rem', fontWeight: 'bold', color: '#fff' }}>{user.name}</div>
-                  <div style={{ fontSize: '0.82rem', color: 'var(--primary)', fontWeight: 'bold', marginTop: '2px' }}>{user.matric}</div>
-                  <div style={{ fontSize: '0.72rem', color: '#888', marginTop: '2px' }}>{user.matric}@siswa.unimas.my</div>
-              </div>
+      <Modal title="STUDENT PROFILE" isOpen={showProfile} onClose={closeCurrentLevel} maxWidth="480px">
+          {(() => {
+              const p = user.profile || {};
+              const shortFac = p.namaSingkatanFakultiBi || p.namaSingkatanFakulti;
+              const gender = p.kodJantina === 'L' ? 'Male' : p.kodJantina === 'P' ? 'Female' : p.kodJantina;
+              const studyYr = p.tahunPengajian
+                  ? `Year ${p.tahunPengajian}${p.tempohProgram ? ` of ${p.tempohProgram}` : ''}`
+                  : null;
+              const profileFields = [
+                  ['FACULTY', p.namaFakultiBi || p.namaFakulti || p.fakulti || user.faculty],
+                  ['DEGREE', p.namaIjazahBi || p.namaIjazah],
+                  ['PROGRAM', p.namaProgramBi || p.namaProgram || user.program],
+                  ['SEMESTER', p.kodSesiSem || user.courses?.[0]?.semester],
+                  ['STUDY PLAN', p.pelanPembelajaran],
+                  ['YEAR / DURATION', studyYr],
+                  ['INTAKE', p.tahunMasuk || p.sesiPelan],
+                  ['MUET BAND', p.bandMuet],
+                  ['STATUS', p.statusPelajarBi || p.statusPelajar || 'ACTIVE'],
+                  ['REG. STATUS', p.keteranganStatusPendaftaran],
+                  ['GENDER', gender],
+                  ['COLLEGE', p.namaKolej || p.kodKolejgiat],
+                  ['PERSONAL EMAIL', p.email],
+                  ['OFFICIAL EMAIL', p.emailRasmi],
+              ].filter(([, val]) => val !== undefined && val !== null && String(val).trim() !== '' && String(val).trim() !== '-');
 
-              <div style={{ width: '100%', display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '8px', fontSize: '0.72rem' }}>
-                  {[
-                      ['FACULTY', user.profile?.fakulti || user.profile?.namaFakulti || user.faculty || '—'],
-                      ['PROGRAM', user.profile?.namaProgramBi || user.profile?.namaProgram || user.program || '—'],
-                      ['SEMESTER', user.profile?.kodSesiSem || user.courses?.[0]?.semester || '—'],
-                      ['STATUS', user.profile?.statusPelajarBi || user.profile?.statusPelajar || 'ACTIVE'],
-                      ['INTAKE', user.profile?.sesiPelan || '—'],
-                      ['COLLEGE', user.profile?.namaKolej || user.profile?.kodKolejgiat || '—'],
-                  ].map(([lbl, val]) => (
-                      <div key={lbl} style={{ padding: '8px 10px', border: '1px solid var(--grid-line)', borderRadius: '4px', background: 'rgba(255,255,255,0.02)' }}>
-                          <div style={{ fontSize: '0.58rem', color: '#777', marginBottom: '2px' }}>{lbl}</div>
-                          <div style={{ color: '#eee', fontWeight: 'bold', wordBreak: 'break-word' }}>{val}</div>
+              return (
+                  <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '12px', padding: '6px 0' }}>
+                      <div style={{ width: '92px', height: '92px', borderRadius: '50%', overflow: 'hidden', border: '2px solid var(--primary)', background: '#111' }}>
+                          <img
+                              src={`https://studentphotos.unimas.my/${user.matric}.jpg`}
+                              alt={user.name}
+                              style={{ width: '100%', height: '100%', objectFit: 'cover' }}
+                              onError={(e) => { e.target.style.display = 'none'; }}
+                          />
                       </div>
-                  ))}
-              </div>
+                      <div style={{ textAlign: 'center' }}>
+                          <div style={{ fontSize: '1rem', fontWeight: 'bold', color: '#fff' }}>{p.namaPelajar || user.name}</div>
+                          <div style={{ display: 'flex', justifyContent: 'center', alignItems: 'center', gap: '8px', marginTop: '3px' }}>
+                              <span style={{ fontSize: '0.82rem', color: 'var(--primary)', fontWeight: 'bold' }}>{user.matric}</span>
+                              {shortFac && (
+                                  <span style={{ fontSize: '0.62rem', padding: '1px 6px', borderRadius: '3px', border: '1px solid rgba(0,243,255,0.4)', color: 'var(--primary)' }}>
+                                      {shortFac}
+                                  </span>
+                              )}
+                          </div>
+                          <div style={{ fontSize: '0.72rem', color: '#888', marginTop: '3px' }}>
+                              {p.emailRasmi || `${user.matric}@siswa.unimas.my`}
+                          </div>
+                      </div>
 
-              <button
-                  className="btn"
-                  style={{ width: '100%', borderColor: 'var(--primary)', color: 'var(--primary)', padding: '10px', fontWeight: 'bold', marginTop: '4px' }}
-                  onClick={() => {
-                      setShowProfile(false);
-                      setShowAcademics(true);
-                  }}
-              >
-                  OPEN ACADEMICS &amp; QR LOGBOOK
-              </button>
-          </div>
+                      <div style={{ width: '100%', display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: '7px', fontSize: '0.72rem', maxHeight: '46vh', overflowY: 'auto' }}>
+                          {profileFields.map(([lbl, val]) => (
+                              <div key={lbl} style={{ padding: '7px 9px', border: '1px solid var(--grid-line)', borderRadius: '4px', background: 'rgba(255,255,255,0.02)' }}>
+                                  <div style={{ fontSize: '0.56rem', color: '#777', marginBottom: '2px', letterSpacing: '0.5px' }}>{lbl}</div>
+                                  <div style={{ color: '#eee', fontWeight: 'bold', wordBreak: 'break-word', lineHeight: '1.25' }}>{val}</div>
+                              </div>
+                          ))}
+                      </div>
+
+                      <button
+                          className="btn"
+                          style={{ width: '100%', borderColor: 'var(--primary)', color: 'var(--primary)', padding: '10px', fontWeight: 'bold', marginTop: '2px' }}
+                          onClick={() => {
+                              setShowProfile(false);
+                              setShowAcademics(true);
+                          }}
+                      >
+                          OPEN ACADEMICS &amp; QR LOGBOOK
+                      </button>
+                  </div>
+              );
+          })()}
       </Modal>
 
       {/* 10. MY ACADEMICS & QR LOGBOOK MODAL */}
