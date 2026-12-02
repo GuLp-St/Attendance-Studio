@@ -391,16 +391,20 @@ export default function DirectoryView({ user, onOpenStaff }) {
         setExpandedRow(item.m);
         setTestPwd(''); setTestErr('');
 
-        // Stage 1: Always load instant biodata + QR logs (<1.5s) if not yet cached
+        // Stage 1: Instant biodata + QR logs (<1.5s)
         if (!biodataCache[item.m] && !detailsData[item.m]) {
             api.get(`/academics?matric=${item.m}&mode=fast`).then(fastRes => {
                 if (fastRes && !fastRes.error) {
                     if (fastRes.biodata) setBiodataCache(prev => ({ ...prev, [item.m]: fastRes.biodata }));
-                    setDetailsData(prev => prev[item.m] ? prev : ({
+                    setDetailsData(prev => prev[item.m] ? {
+                        ...prev,
+                        [item.m]: { ...prev[item.m], famspay: prev[item.m].famspay || fastRes.famspay || null }
+                    } : ({
                         ...prev,
                         [item.m]: {
                             _fast_only: true,
                             biodata: fastRes.biodata,
+                            famspay: fastRes.famspay || null,
                             cached_cgpa: fastRes.cached_cgpa ?? item.c ?? null,
                             qr_logs: fastRes.qr_logs || [],
                             qr_total: fastRes.qr_total || 0,
@@ -410,14 +414,19 @@ export default function DirectoryView({ user, onOpenStaff }) {
             }).catch(() => {});
         }
 
-        if (!item.pw || item.pw === 'Unknown') return;
+        // Stage 2: Always attempt portal fetch (backend automatically tries stored pwd or Unimas!+IC)
         if (detailsData[item.m] && !detailsData[item.m]._fast_only) return;
 
-        // Stage 2: Full portal data in background
         setDetailsLoading(true);
         try {
-            const res = await api.get(`/student_details_proxy?matric=${item.m}&password=${encodeURIComponent(item.pw)}`);
-            if (res && !res.error) setDetailsData(prev => ({ ...prev, [item.m]: res }));
+            const hasPwd = item.pw && item.pw !== 'Unknown';
+            const url = hasPwd
+                ? `/student_details_proxy?matric=${item.m}&password=${encodeURIComponent(item.pw)}`
+                : `/student_details_proxy?matric=${item.m}`;
+            const res = await api.get(url);
+            if (res && !res.error) {
+                setDetailsData(prev => ({ ...prev, [item.m]: { ...res, famspay: res.famspay || prev[item.m]?.famspay || null } }));
+            }
         } catch (e) { console.error('Failed to load details'); }
         setDetailsLoading(false);
     };
@@ -425,13 +434,22 @@ export default function DirectoryView({ user, onOpenStaff }) {
     const submitOfflinePwd = async (item) => {
         setTesting(true); setTestErr('');
         try {
-            const validRes = await api.post('/tools/validate', { matric: item.m, password: testPwd, auto: false, initiator: user.matric });
-            if (validRes.valid) {
-                setTestErr('Verified! Loading data...');
-                const detRes = await api.get(`/student_details_proxy?matric=${item.m}&password=${encodeURIComponent(testPwd)}`);
+            const detRes = await api.get(`/student_details_proxy?matric=${item.m}&password=${encodeURIComponent(testPwd)}`);
+            if (detRes && !detRes.error && !detRes.needs_password) {
+                setTestErr('Verified! Loaded portal data.');
                 setDetailsData(prev => ({ ...prev, [item.m]: detRes }));
                 item.pw = testPwd;
-            } else { setTestErr('Invalid Password.'); }
+            } else {
+                const validRes = await api.post('/tools/validate', { matric: item.m, password: testPwd, auto: false, initiator: user.matric });
+                if (validRes.valid) {
+                    setTestErr('Verified! Loading data...');
+                    const det2 = await api.get(`/student_details_proxy?matric=${item.m}&password=${encodeURIComponent(testPwd)}`);
+                    setDetailsData(prev => ({ ...prev, [item.m]: det2 }));
+                    item.pw = testPwd;
+                } else {
+                    setTestErr('Invalid Password.');
+                }
+            }
         } catch { setTestErr('Validation Error.'); }
         setTesting(false);
     };
@@ -439,14 +457,19 @@ export default function DirectoryView({ user, onOpenStaff }) {
     const renderDetails = (item) => {
         const m = item.m;
         const d = detailsData[m];
-        if ((!item.pw || item.pw === 'Unknown') && (!d || d._fast_only)) {
+        const portalUnlocked = Boolean(d && !d._fast_only && !d.needs_password && (d.result_summary?.length || d.courses_taken?.length || d.biodata?.noKadPengenalan || d.advisor));
+        if (!portalUnlocked) {
             const bio = d?.biodata || biodataCache[m];
             const qrLogs = d?.qr_logs || [];
             const qrCount = qrLogs.length;
+            const tryingDefault = detailsLoading;
             return (
                 <div style={{ padding: '15px', background: 'rgba(0,0,0,0.3)', borderTop: '1px solid var(--grid-line)', textAlign: 'center' }}>
                     <div style={{ color: dirMode === 'archive' ? 'var(--accent)' : 'var(--primary)', marginBottom: '8px', fontSize: '0.8rem', letterSpacing: '1px' }}>
-                        {dirMode === 'archive' ? 'ARCHIVED / ALUMNI RECORD' : 'UNVERIFIED ACCOUNT'} {qrCount > 0 ? `• ${qrCount} QR LOGS` : ''}
+                        {tryingDefault
+                            ? 'TRYING AUTO-UNLOCK (Unimas!+IC)...'
+                            : (dirMode === 'archive' ? 'ARCHIVED / ALUMNI RECORD' : 'UNVERIFIED ACCOUNT')}
+                        {qrCount > 0 ? ` • ${qrCount} QR LOGS` : ''}
                     </div>
                     {bio ? (
                         <div style={{ background: 'rgba(0,243,255,0.03)', padding: '14px', borderRadius: '6px', marginBottom: '12px', textAlign: 'left', border: '1px solid rgba(0,243,255,0.1)' }}>
@@ -454,7 +477,7 @@ export default function DirectoryView({ user, onOpenStaff }) {
                             <ReadableJson data={bio} />
                         </div>
                     ) : (
-                        <div style={{ color: '#888', fontSize: '0.72rem', marginBottom: '12px' }}>Loading basic biodata, or enter password to verify full academic portal...</div>
+                        <div style={{ color: '#888', fontSize: '0.72rem', marginBottom: '12px' }}>Loading basic biodata &amp; trying default portal credentials...</div>
                     )}
                     {qrCount > 0 && (
                         <div style={{ background: 'rgba(255,158,0,0.03)', padding: '10px 12px', borderRadius: '6px', marginBottom: '12px', textAlign: 'left', border: '1px solid rgba(255,158,0,0.15)', maxHeight: '180px', overflowY: 'auto' }}>
@@ -472,17 +495,24 @@ export default function DirectoryView({ user, onOpenStaff }) {
                             })}
                         </div>
                     )}
-                    <div style={{ display: 'flex', gap: '8px', justifyContent: 'center', flexWrap: 'wrap' }}>
-                        <input type="text" className="t-input" placeholder="Password" value={testPwd} onChange={e => setTestPwd(e.target.value)}
-                            style={{ padding: '5px 10px', textAlign: 'center', flex: '1', minWidth: '120px', maxWidth: '200px' }} />
-                        <button className="btn" onClick={() => submitOfflinePwd(item)} disabled={testing || !testPwd}>{testing ? '...' : 'VERIFY'}</button>
-                        {!bio && (
-                            <button className="btn" style={{ borderColor: 'var(--accent)', color: 'var(--accent)', padding: '6px 15px', fontSize: '0.75rem' }}
-                                onClick={() => handleShowBiodata(item)} disabled={detailsLoading}>
-                                {detailsLoading ? '...' : 'SHOW BIODATA'}
-                            </button>
-                        )}
-                    </div>
+                    {!tryingDefault && (
+                        <>
+                            <div style={{ fontSize: '0.65rem', color: '#888', marginBottom: '8px' }}>
+                                Default password (`Unimas!+IC`) did not unlock portal — enter custom password to load GPA / grades / advisor:
+                            </div>
+                            <div style={{ display: 'flex', gap: '8px', justifyContent: 'center', flexWrap: 'wrap' }}>
+                                <input type="text" className="t-input" placeholder="Custom Portal Password" value={testPwd} onChange={e => setTestPwd(e.target.value)}
+                                    style={{ padding: '5px 10px', textAlign: 'center', flex: '1', minWidth: '140px', maxWidth: '220px' }} />
+                                <button className="btn" onClick={() => submitOfflinePwd(item)} disabled={testing || !testPwd}>{testing ? '...' : 'VERIFY'}</button>
+                                {!bio && (
+                                    <button className="btn" style={{ borderColor: 'var(--accent)', color: 'var(--accent)', padding: '6px 15px', fontSize: '0.75rem' }}
+                                        onClick={() => handleShowBiodata(item)} disabled={detailsLoading}>
+                                        {detailsLoading ? '...' : 'SHOW BIODATA'}
+                                    </button>
+                                )}
+                            </div>
+                        </>
+                    )}
                     {testErr && <div style={{ color: testErr.includes('Verified') ? '#0f0' : '#f00', fontSize: '0.72rem', marginTop: '8px' }}>{testErr}</div>}
                 </div>
             );
@@ -518,6 +548,7 @@ export default function DirectoryView({ user, onOpenStaff }) {
                             authenticated: Boolean(!d._fast_only && (d.biodata || d.result_summary || d.courses_taken)),
                             semester: d.biodata?.kodSesiSem || '',
                             biodata: d.biodata,
+                            famspay: d.famspay || null,
                             cached_cgpa: d.cached_cgpa ?? item.c ?? null,
                             result_summary: d.result_summary || [],
                             courses_taken: d.courses_taken || [],

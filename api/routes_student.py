@@ -679,16 +679,27 @@ def _cache_student_from_academics(m, pwd, bio, res_sum):
         faculty = bio.get("fakulti") or bio.get("namaFakulti") or bio.get("Fakulti") or "Unknown Faculty"
         intake = bio.get("sesiPelan") or bio.get("Sesi Pelan") or "Unknown Intake"
         name = bio.get("namaPelajar") or bio.get("nama") or "Unknown"
+        # Update archive row if this matric exists in archive
         pg_db.execute(
             """
-            INSERT INTO students (matric, name, cgpa, program, password, faculty, intake_year, timetable_ready, last_verified)
-            VALUES (%s, %s, %s, %s, %s, %s, %s, TRUE, %s)
-            ON CONFLICT (matric) DO UPDATE SET
-                name = EXCLUDED.name, cgpa = EXCLUDED.cgpa, program = EXCLUDED.program,
-                password = EXCLUDED.password, faculty = EXCLUDED.faculty,
-                intake_year = EXCLUDED.intake_year, last_verified = EXCLUDED.last_verified
+            UPDATE student_archive
+            SET password = %s,
+                cgpa = GREATEST(%s, COALESCE(cgpa, 0)),
+                name = COALESCE(NULLIF(%s, 'Unknown'), name),
+                last_updated = NOW()
+            WHERE matric = %s
             """,
-            (m, name, cgpa, prog, pwd, faculty, intake, get_malaysia_time()),
+            (pwd, cgpa, name, m),
+        )
+        # Only update active students row if it already exists (avoid polluting active semester list with alumni)
+        pg_db.execute(
+            """
+            UPDATE students
+            SET name = %s, cgpa = %s, program = %s, password = %s,
+                faculty = %s, intake_year = %s, timetable_ready = TRUE, last_verified = %s
+            WHERE matric = %s
+            """,
+            (name, cgpa, prog, pwd, faculty, intake, get_malaysia_time(), m),
         )
     except Exception:
         pass
@@ -705,9 +716,10 @@ def student_details_proxy():
         try:
             s = get_authorized_session()
             bio = core_api.get_student_biodata(m, s)
-            if not bio:
+            qr_logs, qr_total = core_api.get_account_logs(m, s, 0, 100)
+            if not bio and not qr_logs:
                 return json_resp({"error": "No valid password and fallback failed"}, 401)
-            return json_resp({"biodata": bio})
+            return json_resp({"needs_password": True, "biodata": bio, "qr_logs": qr_logs, "qr_total": qr_total})
         except Exception as e:
             return json_resp({"error": f"Fallback Error: {str(e)}"}, 500)
 
@@ -738,6 +750,15 @@ def student_details_proxy():
                 except Exception:
                     results[key] = None
 
+        # If Unimas!{IC} (or supplied pwd) did not authenticate portal, fall back cleanly with public biodata + QR logs
+        if not results.get("biodata") and not results.get("result_summary") and not results.get("courses_taken"):
+            public_bio = core_api.get_student_biodata(m, req_s)
+            return json_resp({
+                "needs_password": True,
+                "biodata": public_bio,
+                "qr_logs": results.get("qr_logs") or [],
+            })
+
         _cache_student_from_academics(m, pwd, results.get("biodata"), results.get("result_summary"))
         return json_resp(results)
     except Exception as e:
@@ -756,19 +777,22 @@ def academics():
     req_s = get_authorized_session()
     sem = get_sys_config().get("current_semester") or "2026/2027-1"
 
-    # Fast mode: qrcloud logs + courseregcloud biodata + DB cached CGPA (typically <1.5s, never blocks on samarahan)
+    # Fast mode: qrcloud logs + courseregcloud biodata + FamsPay fees + DB cached CGPA (~1.5s, never blocks on samarahan)
     if mode == "fast":
-        with ThreadPoolExecutor(max_workers=2) as ex:
+        with ThreadPoolExecutor(max_workers=3) as ex:
             f_qr = ex.submit(core_api.get_account_logs, m, req_s, 0, 100)
             f_bio = ex.submit(core_api.get_student_biodata, m, req_s)
+            f_pay = ex.submit(core_api.get_famspay_fees, m)
             qr_logs, qr_total = f_qr.result()
             public_bio = f_bio.result()
+            famspay = f_pay.result()
         db_row = pg_db.query_one("SELECT cgpa, faculty, program, intake_year FROM students WHERE matric = %s", (m,))
         return json_resp({
             "authenticated": False,
             "portal_loading": True,
             "semester": sem,
             "biodata": public_bio,
+            "famspay": famspay,
             "cached_cgpa": float(db_row["cgpa"]) if db_row and db_row.get("cgpa") is not None else None,
             "qr_logs": qr_logs,
             "qr_total": qr_total,

@@ -1,6 +1,7 @@
 import base64
 import hashlib
 import random
+import re
 import string
 import time
 from datetime import datetime, time as dt_time
@@ -643,6 +644,47 @@ def get_staff_hcm_info(staff_no):
                     "phones": js.get("phones"),
                     "picURL": f"https://expert.unimas.my/assets/images/staffpic/{js.get('staffNo')}.jpg",
                 }
+    except Exception:
+        pass
+    return None
+
+
+# ==========================================
+#  FAMSPAY PUBLIC FEE / FINE LOOKUP
+# ==========================================
+
+def get_famspay_fees(matric):
+    """Fetches student tuition fees, security fines, and library fines from famspay-portal without a password."""
+    try:
+        s = requests.Session()
+        s.headers.update({"User-Agent": "Mozilla/5.0"})
+        base_url = f"https://famspay-portal.unimas.my/student/searchFees/{matric}"
+        s.get(base_url, timeout=6)
+        r = s.get("https://famspay-portal.unimas.my/student/fees", timeout=6)
+        if r.status_code != 200:
+            return None
+        html = r.text
+
+        def _extract_val(field_id, clear_phrase):
+            if clear_phrase in html:
+                return True, "Clear (RM 0.00)"
+            m_val = re.search(rf'id=["\']{field_id}["\'][^>]*value=["\']([^"\']+)["\']', html)
+            if m_val:
+                return False, f"RM {m_val.group(1)}"
+            return None, "Check FamsPay"
+
+        t_ok, t_txt = _extract_val("amountfee", "You don't have any Fees to pay")
+        s_ok, s_txt = _extract_val("amountfee2", "You don't have any Security Fine to pay")
+        l_ok, l_txt = _extract_val("amountfee3", "You don't have any Library Fine to pay")
+        return {
+            "tuition_clear": t_ok,
+            "tuition_text": t_txt,
+            "security_clear": s_ok,
+            "security_text": s_txt,
+            "library_clear": l_ok,
+            "library_text": l_txt,
+            "url": base_url,
+        }
     except Exception:
         pass
     return None

@@ -202,11 +202,25 @@ def save_job_log(category, status, items_processed, log_text=""):
 
 
 def resolve_student_password(matric, req_session=None):
-    """Returns stored password, or attempts default Unimas!{IC} lookup on demand."""
+    """Returns stored password from students or archive, or derives default Unimas!{IC} on demand."""
     doc = pg_db.query_one("SELECT password FROM students WHERE matric = %s", (matric,))
     pwd = doc.get("password") if doc else None
     if pwd and pwd != "Unknown":
         return pwd
+    arch = pg_db.query_one("SELECT password, biodata FROM student_archive WHERE matric = %s", (matric,))
+    if arch:
+        if arch.get("password") and arch["password"] != "Unknown":
+            return arch["password"]
+        bio_cached = arch.get("biodata")
+        if isinstance(bio_cached, str):
+            try:
+                bio_cached = json.loads(bio_cached)
+            except Exception:
+                bio_cached = None
+        if isinstance(bio_cached, dict):
+            ic = bio_cached.get("noKadPengenalan") or bio_cached.get("noIc")
+            if ic:
+                return f"Unimas!{ic}"
     try:
         s = req_session or get_authorized_session()
         bio = core_api.get_student_biodata(matric, s)

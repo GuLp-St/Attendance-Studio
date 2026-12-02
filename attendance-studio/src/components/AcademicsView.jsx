@@ -9,6 +9,7 @@ export default function AcademicsView({ matric, initialData = null, portalLoadin
     const [loading, setLoading] = useState(!initialData && !_academicsCache.has(String(matric)));
     const [portalSyncing, setPortalSyncing] = useState(Boolean(portalLoading));
     const [pwd, setPwd] = useState('');
+    const [examSem, setExamSem] = useState('');
     const [subTab, setSubTab] = useState('overview'); // overview | courses | carry | advisor | events
 
     useEffect(() => {
@@ -60,6 +61,7 @@ export default function AcademicsView({ matric, initialData = null, portalLoadin
                 const merged = {
                     ...portalRes,
                     biodata: portalRes.biodata || fastRes?.biodata,
+                    famspay: portalRes.famspay || fastRes?.famspay || null,
                     cached_cgpa: fastRes?.cached_cgpa ?? null,
                     qr_logs: (portalRes.qr_logs?.length ? portalRes.qr_logs : fastRes?.qr_logs) || [],
                     qr_total: portalRes.qr_total || fastRes?.qr_total || 0,
@@ -228,6 +230,48 @@ export default function AcademicsView({ matric, initialData = null, portalLoadin
                             <div><span style={{ color: '#777' }}>MUET / YEAR:</span> <strong style={{ color: '#eee' }}>{[data.biodata.bandMuet, data.biodata.tahunPengajian ? `Yr ${data.biodata.tahunPengajian}` : null].filter(Boolean).join(' • ') || '—'}</strong></div>
                         </div>
                     )}
+                    {data.famspay && (
+                        <div style={{ padding: '10px', border: '1px solid var(--grid-line)', borderRadius: '4px', background: 'rgba(0,255,0,0.02)', fontSize: '0.7rem' }}>
+                            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '6px' }}>
+                                <span style={{ fontSize: '0.64rem', color: '#0f0', fontWeight: 'bold' }}>FAMSPAY FEES &amp; FINES (PUBLIC)</span>
+                                <a href={data.famspay.url} target="_blank" rel="noreferrer" style={{ fontSize: '0.6rem', color: 'var(--primary)' }}>OPEN PORTAL ↗</a>
+                            </div>
+                            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: '6px' }}>
+                                {[
+                                    ['TUITION', data.famspay.tuition_text, data.famspay.tuition_clear],
+                                    ['SECURITY', data.famspay.security_text, data.famspay.security_clear],
+                                    ['LIBRARY', data.famspay.library_text, data.famspay.library_clear],
+                                ].map(([lbl, txt, ok]) => (
+                                    <div key={lbl} style={{ padding: '6px', border: '1px solid rgba(255,255,255,0.06)', borderRadius: '3px', textAlign: 'center' }}>
+                                        <div style={{ fontSize: '0.55rem', color: '#777' }}>{lbl}</div>
+                                        <div style={{ fontSize: '0.64rem', fontWeight: 'bold', color: ok === true ? '#0f0' : ok === false ? '#f55' : '#ccc', marginTop: '2px' }}>
+                                            {txt}
+                                        </div>
+                                    </div>
+                                ))}
+                            </div>
+                        </div>
+                    )}
+                    <div style={{ padding: '10px', border: '1px solid var(--grid-line)', borderRadius: '4px', background: 'rgba(255,255,255,0.02)', display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' }}>
+                        <span style={{ fontSize: '0.64rem', color: '#aaa', fontWeight: 'bold' }}>FINAL EXAM SLIP (PDF):</span>
+                        <input
+                            type="text"
+                            className="t-input"
+                            placeholder={data.semester || '2026/2027-1'}
+                            value={examSem}
+                            onChange={e => setExamSem(e.target.value)}
+                            style={{ width: '98px', padding: '4px 6px', fontSize: '0.68rem', textAlign: 'center' }}
+                        />
+                        <a
+                            className="btn"
+                            href={`https://inet.unimas.my/SPP/ePelajar/slip_final_exam_bi.pdf?prompt0=${encodeURIComponent(examSem || data.semester || '2026/2027-1')}&prompt1=${encodeURIComponent(matric)}&prompt2=xm2013&btn=Print+Examination+Slip`}
+                            target="_blank"
+                            rel="noreferrer"
+                            style={{ marginLeft: 'auto', padding: '5px 10px', fontSize: '0.64rem', borderColor: 'var(--primary)', color: 'var(--primary)', textDecoration: 'none' }}
+                        >
+                            PRINT SLIP ↗
+                        </a>
+                    </div>
                     {latestSum && (
                         <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '8px' }}>
                             <div style={{ padding: '10px', border: '1px solid var(--grid-line)', borderRadius: '4px', textAlign: 'center', background: 'rgba(0,243,255,0.04)' }}>
