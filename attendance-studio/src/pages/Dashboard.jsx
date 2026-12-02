@@ -1,4 +1,4 @@
-import { useState, useEffect, useRef } from 'react';
+import { useState, useEffect, useRef, useCallback } from 'react';
 import { useAuth } from '../contexts/AuthContext';
 import { useToast } from '../contexts/ToastContext';
 import { useConfirm } from '../contexts/ConfirmContext';
@@ -17,6 +17,9 @@ import {
 import ActivityView from '../components/ActivityView';
 import ClassView from '../components/ClassView';
 import OrgSearchView from '../components/OrgSearchView';
+import TodaysEvents from '../components/TodaysEvents';
+import StaffTimetableModal from '../components/StaffTimetableModal';
+import AcademicsView from '../components/AcademicsView';
 import ToolsView from '../components/ToolsView';
 import DirectoryView from '../components/DirectoryView';
 import Skeleton from '../components/Skeleton';
@@ -74,13 +77,16 @@ export default function Dashboard() {
   const [actionLoading, setActionLoading] = useState(null);
   const [pendingAutoscan, setPendingAutoscan] = useState(null);
   const [promptConfig, setPromptConfig] = useState(null); // { sid, gid }
-  const [pollStatus, setPollStatus] = useState({});
-  const [retryTrigger, setRetryTrigger] = useState(0);
+  const [liveClassStats, setLiveClassStats] = useState({});
+  const [todaysEvents, setTodaysEvents] = useState(null);
+  const [loadingEvents, setLoadingEvents] = useState(false);
+  const [selectedStaff, setSelectedStaff] = useState(null);
+  const [showAcademics, setShowAcademics] = useState(false);
 
-  const retryTimetableFetches = () => {
-      pollAttempts.current = {};
-      setRetryTrigger(prev => prev + 1);
-  };
+  const openStaffModal = useCallback((staff_no, name) => {
+      if (!staff_no) return;
+      setSelectedStaff({ staff_no: String(staff_no), name });
+  }, []);
 
   // =========================================================================
   // 1. HISTORY & NAVIGATION LOGIC (HASH BASED)
@@ -136,6 +142,8 @@ export default function Dashboard() {
               setSelectedOrg(null);
               setOrgPreview(null);
               setShowOrgSearch(false);
+              setShowAcademics(false);
+              setSelectedStaff(null);
           }
           // ToolsView deep navigation - handled internally by ToolsView, just ignore here
           else if (hash === '#dashboard/tools') {
@@ -291,70 +299,85 @@ export default function Dashboard() {
       }
   }, [user]);
 
-  // F. Timetable Foreground Polling (~1.5s interval)
-  const pollActive = useRef({});
-  const pollAttempts = useRef({});
-  
+      // G. Live Class Occupancy Polling (every 15s for ongoing classes or open ClassView)
+  const fetchLiveClassStats = useCallback(async (gids) => {
+      const unique = Array.from(new Set((gids || []).map(String).filter(Boolean)));
+      if (unique.length === 0) return;
+      try {
+          const data = await api.get(`/class_live_stats?gids=${encodeURIComponent(unique.join(','))}`);
+          if (data && !data.error) {
+              setLiveClassStats(prev => ({ ...prev, ...data }));
+          }
+      } catch (e) {}
+  }, []);
+
   useEffect(() => {
-     if (!user || !user.courses) return;
-     let mounted = true;
+      if (!user || activeTab !== 'modules') return;
+      let mounted = true;
 
-     user.courses.forEach(c => {
-         const hasSlots = user.timetable && user.timetable.some(t => String(t.gid) === String(c.gid));
-         
-             if (!hasSlots && !pollActive.current[c.gid]) {
-                 const poll = async () => {
-                     if (!mounted) {
-                         pollActive.current[c.gid] = false;
-                         return;
-                     }
-                     
-                     const attempts = pollAttempts.current[c.gid] || 0;
-                     if (attempts >= 30) {
-                         pollActive.current[c.gid] = false;
-                         setPollStatus(prev => prev[c.gid] === 'exhausted' ? prev : { ...prev, [c.gid]: 'exhausted' });
-                         return;
-                     }
+      const parseSlotMinutes = (tStr) => {
+          if (!tStr) return -1;
+          const m = tStr.match(/(\d+):(\d+)\s*(AM|PM)/i);
+          if (!m) return -1;
+          let h = parseInt(m[1], 10);
+          const min = parseInt(m[2], 10);
+          const mod = m[3].toUpperCase();
+          if (mod === 'PM' && h < 12) h += 12;
+          if (mod === 'AM' && h === 12) h = 0;
+          return h * 60 + min;
+      };
 
-                     pollActive.current[c.gid] = true;
-                     pollAttempts.current[c.gid] = attempts + 1;
-                     setPollStatus(prev => prev[c.gid] === 'polling' ? prev : { ...prev, [c.gid]: 'polling' });
+      const getTargetGids = () => {
+          const days = ["MONDAY", "TUESDAY", "WEDNESDAY", "THURSDAY", "FRIDAY", "SATURDAY", "SUNDAY"];
+          const now = new Date();
+          const dayStr = days[now.getDay() === 0 ? 6 : now.getDay() - 1];
+          const nowMin = now.getHours() * 60 + now.getMinutes();
 
-                     try {
-                     const data = await api.get(`/course_timetable?gid=${c.gid}&matric=${user.matric}`);
-                     if (!data.error && Array.isArray(data) && data.length > 0) {
-                         setUser(prev => {
-                             if (!prev) return null;
-                             let next = { ...prev };
-                             const existingStrs = new Set((next.timetable || []).map(t => `${t.gid}_${t.day}_${t.start}`));
-                             const uniqueNewSlots = data.filter(s => !existingStrs.has(`${s.gid}_${s.day}_${s.start}`));
-                             if (uniqueNewSlots.length > 0) {
-                                 next.timetable = [...(next.timetable || []), ...uniqueNewSlots];
-                                 return next;
-                             }
-                             return next;
-                         });
-                         pollActive.current[c.gid] = false;
-                         setPollStatus(prev => prev[c.gid] === 'success' ? prev : { ...prev, [c.gid]: 'success' });
-                         return; // Success, stop polling
-                     }
-                 } catch (e) {}
+          const ongoing = (user.timetable || [])
+              .filter(t => t.day === dayStr)
+              .filter(t => {
+                  const s = parseSlotMinutes(t.start);
+                  const e = parseSlotMinutes(t.end);
+                  return s >= 0 && e >= 0 && nowMin >= s && nowMin <= e;
+              })
+              .map(t => String(t.gid));
 
-                 // If failed or empty, wait 1.5s then poll again
-                 setTimeout(() => {
-                     pollActive.current[c.gid] = false;
-                     if (mounted) poll();
-                 }, 1500);
-             };
+          if (selectedCourse?.gid) ongoing.push(String(selectedCourse.gid));
+          return Array.from(new Set(ongoing));
+      };
 
-             poll();
-         } else if (hasSlots) {
-             setPollStatus(prev => prev[c.gid] === 'success' ? prev : { ...prev, [c.gid]: 'success' });
-         }
-     });
+      const run = () => {
+          if (!mounted || document.visibilityState === 'hidden') return;
+          const targets = getTargetGids();
+          if (targets.length > 0) fetchLiveClassStats(targets);
+      };
 
-     return () => { mounted = false; };
-  }, [user?.courses, user?.matric, setUser, retryTrigger]);
+      run();
+      const interval = setInterval(run, 15000);
+      return () => {
+          mounted = false;
+          clearInterval(interval);
+      };
+  }, [user?.timetable, selectedCourse?.gid, activeTab, fetchLiveClassStats]);
+
+  // H. Today's Events Feed (loaded once when Activities tab is opened, refreshable manually)
+  const eventsFetchedRef = useRef(false);
+  const fetchTodaysEvents = useCallback(async () => {
+      if (!user?.matric) return;
+      setLoadingEvents(true);
+      try {
+          const data = await api.get(`/events_today?matric=${encodeURIComponent(user.matric)}`);
+          if (data && !data.error) setTodaysEvents(data);
+      } catch (e) {}
+      finally { setLoadingEvents(false); }
+  }, [user?.matric]);
+
+  useEffect(() => {
+      if (activeTab === 'org' && !eventsFetchedRef.current) {
+          eventsFetchedRef.current = true;
+          fetchTodaysEvents();
+      }
+  }, [activeTab, fetchTodaysEvents]);
 
   // =========================================================================
   // 3. CORE ACTIONS
@@ -379,20 +402,34 @@ export default function Dashboard() {
         );
         
         // Refresh Data Context
-        if (isOrg && selectedOrg) {
-            const newData = await api.get(`/organizer_details?oid=${gid}&matric=${user.matric}`);
-            setUser(prev => {
-                if (!prev) return null;
-                return { ...prev, organizerDetails: { ...prev.organizerDetails, [gid]: newData } };
-            });
-            setSelectedOrg(newData);
-        } else if (selectedCourse) {
-            const newData = await api.get(`/course_details?gid=${gid}&matric=${user.matric}`);
-            setCourseSessions(newData);
-            setUser(prev => {
-                if (!prev) return null;
-                return { ...prev, courses: prev.courses.map(c => c.gid === gid ? { ...c, sessions: newData } : c) };
-            });
+        if (isOrg) {
+            if (selectedOrg) {
+                const newData = await api.get(`/organizer_details?oid=${gid}&matric=${user.matric}`);
+                setUser(prev => {
+                    if (!prev) return null;
+                    return { ...prev, organizerDetails: { ...prev.organizerDetails, [gid]: newData } };
+                });
+                setSelectedOrg(newData);
+            } else if (user.organizerDetails?.[gid]) {
+                api.get(`/organizer_details?oid=${gid}&matric=${user.matric}`).then(newData => {
+                    if (newData && !newData.error) {
+                        setUser(prev => prev ? { ...prev, organizerDetails: { ...prev.organizerDetails, [gid]: newData } } : null);
+                    }
+                }).catch(() => {});
+            }
+            if (todaysEvents) {
+                fetchTodaysEvents();
+            }
+        } else {
+            if (selectedCourse) {
+                const newData = await api.get(`/course_details?gid=${gid}&matric=${user.matric}`);
+                setCourseSessions(newData);
+                setUser(prev => {
+                    if (!prev) return null;
+                    return { ...prev, courses: prev.courses.map(c => c.gid === gid ? { ...c, sessions: newData } : c) };
+                });
+            }
+            fetchLiveClassStats([gid]);
         }
     } catch (e) { 
         showToast(e.message, 'error'); 
@@ -578,14 +615,13 @@ export default function Dashboard() {
       <DashboardHeader 
           user={user} 
           onLogout={logout} 
+          onOpenAcademics={() => openLevel3(setShowAcademics, true)}
           onRestartTutorial={async () => {
             if (await confirm("Are you sure you want to restart the interactive tutorial?")) {
               localStorage.removeItem('atd_tutorial_done');
               window.location.reload();
             }
           }}
-          onOpenManager={loadManager} 
-          notifCount={notifications.length}
       />
 
       <div style={{ display: 'flex', gap: '4px', marginTop: '20px', marginBottom: '15px' }}>
@@ -653,24 +689,20 @@ export default function Dashboard() {
                   onCancelAutoscan={cancelAutoscan}
                   isLoading={loadingDetail}
                   actionLoading={actionLoading}
+                  liveStats={liveClassStats[String(selectedCourse.gid)]}
+                  onRefreshLive={() => fetchLiveClassStats([selectedCourse.gid])}
+                  onOpenStaff={openStaffModal}
               />
           ) : (
               <TimetableList 
                   timetable={user.timetable} 
                   courses={user.courses} 
-                  loading={!user.courses || !user.timetable || (!sessionsFetched && user.timetable.length === 0)}
+                  loading={!user.courses || !user.timetable}
                   expandedGid={selectedCourse?.gid || null}
                   onExpand={(gid) => openCourseByGid(gid)}
-                  sessionsForExpanded={courseSessions}
-                  isLoadingSessions={loadingDetail && selectedCourse}
-                  pollStatus={pollStatus}
-                  onRetryFetches={retryTimetableFetches}
-                  onAction={handleAction}
-                  onExempt={openExemptPrompt}
-                  onAutoscan={initAutoscan}
-                  onCancelAutoscan={cancelAutoscan}
-                  actionLoading={actionLoading}
                   isVisible={activeTab === 'modules'}
+                  liveClassStats={liveClassStats}
+                  onOpenStaff={openStaffModal}
               />
           )}
       </div>
@@ -725,6 +757,20 @@ export default function Dashboard() {
           ) : (
               <>
                   <OrgSearchView onPreview={previewOrg} />
+                  <TodaysEvents
+                      eventsData={todaysEvents}
+                      loading={loadingEvents}
+                      onRefresh={fetchTodaysEvents}
+                      onAction={handleAction}
+                      actionBusy={loadingDetail}
+                      onOpenHost={(oid, orgName) => {
+                          if (user.following?.includes(String(oid)) && user.organizerDetails?.[oid]) {
+                              openOrgModal(user.organizerDetails[oid]);
+                          } else {
+                              previewOrg(oid, orgName);
+                          }
+                      }}
+                  />
                   <ActivityList 
                       following={user.following} 
                       organizerDetails={user.organizerDetails} 
@@ -740,6 +786,7 @@ export default function Dashboard() {
               user={user} 
               isVisible={activeTab === 'tools'} 
               onUpdateAutoReg={handleUpdateAutoReg}
+              onOpenStaff={openStaffModal}
               onDeepNavChange={(isDeep) => {
                   // When ToolsView goes deep, ensure hash is set so back button works
                   // (ToolsView handles the pushState itself)
@@ -749,7 +796,7 @@ export default function Dashboard() {
 
       {/* 4. DIRECTORY TAB */}
       <div style={{ display: activeTab === 'directory' ? 'flex' : 'none', flex: 1, minHeight: 0, flexDirection: 'column', overflowY: 'auto' }}>
-          <DirectoryView user={user} />
+          <DirectoryView user={user} onOpenStaff={openStaffModal} />
       </div>
 
       {/* ================= REMAINING OVERLAY MODALS ================= */}
@@ -828,6 +875,14 @@ export default function Dashboard() {
           onClose={closeCurrentLevel} 
           onSubmit={handleExemptSubmit} 
       />
+
+      {/* 9. MY ACADEMICS & QR LOGBOOK MODAL */}
+      <Modal title={`ACADEMICS • ${user.matric}`} isOpen={showAcademics} onClose={closeCurrentLevel} maxWidth="540px">
+          <AcademicsView matric={user.matric} onStaffClick={openStaffModal} />
+      </Modal>
+
+      {/* 10. LECTURER / STAFF TIMETABLE MODAL */}
+      <StaffTimetableModal staff={selectedStaff} onClose={() => setSelectedStaff(null)} />
       
       <Onboarding key={tutorialKey} immediate={tutorialImmediate} />
     </div>

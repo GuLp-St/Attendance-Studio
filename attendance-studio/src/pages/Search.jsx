@@ -69,6 +69,12 @@ export default function Search() {
         const n = (u.n || "").toUpperCase().replace(/\s+/g, '');
         return n.includes(cleanVal) || u.m.includes(cleanVal);
     }).slice(0, 10);
+
+    // Allow direct live lookup by matric number even if not yet cached in directory
+    const trimmed = val.trim();
+    if (matches.length === 0 && /^\d{4,10}$/.test(trimmed)) {
+        matches.push({ m: trimmed, n: `Lookup Matric ${trimmed} (Live)`, isLiveLookup: true });
+    }
     
     setResults(matches);
   };

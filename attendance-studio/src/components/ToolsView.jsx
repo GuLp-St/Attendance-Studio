@@ -4,7 +4,7 @@ import { api, getDirectory } from '../services/api';
 import { useToast } from '../contexts/ToastContext';
 import { useConfirm } from '../contexts/ConfirmContext';
 
-export default function ToolsView({ user, isVisible, onDeepNavChange, onUpdateAutoReg }) {
+export default function ToolsView({ user, isVisible, onDeepNavChange, onUpdateAutoReg, onOpenStaff }) {
     const { showToast } = useToast();
     const { confirm } = useConfirm();
 
@@ -39,6 +39,62 @@ export default function ToolsView({ user, isVisible, onDeepNavChange, onUpdateAu
     const [exemptReason, setExemptReason] = useState('');
     const [sessionTab, setSessionTab] = useState('present');
 
+    // Vacant Rooms Finder state
+    const [roomsData, setRoomsData] = useState(null);
+    const [roomsLoading, setRoomsLoading] = useState(false);
+    const [roomFaculty, setRoomFaculty] = useState('');
+    const [roomDay, setRoomDay] = useState('');
+    const [roomTime, setRoomTime] = useState('');
+
+    const parseMin = (tStr) => {
+        if (!tStr) return -1;
+        const m = String(tStr).match(/(\d+):(\d+)\s*(AM|PM)/i);
+        if (!m) return -1;
+        let h = parseInt(m[1], 10);
+        const min = parseInt(m[2], 10);
+        const mod = m[3].toUpperCase();
+        if (mod === 'PM' && h < 12) h += 12;
+        if (mod === 'AM' && h === 12) h = 0;
+        return h * 60 + min;
+    };
+
+    const findClashes = (candidateSlots, candidateGid) => {
+        if (!Array.isArray(candidateSlots) || !Array.isArray(user?.timetable)) return [];
+        const clashes = [];
+        for (const cs of candidateSlots) {
+            const cDay = (cs.day || '').toUpperCase();
+            const csMin = parseMin(cs.start);
+            const ceMin = parseMin(cs.end);
+            if (!cDay || csMin < 0 || ceMin < 0) continue;
+            for (const ut of user.timetable) {
+                if (String(ut.gid) === String(candidateGid)) continue;
+                if ((ut.day || '').toUpperCase() !== cDay) continue;
+                const usMin = parseMin(ut.start);
+                const ueMin = parseMin(ut.end);
+                if (usMin >= 0 && ueMin >= 0 && csMin < ueMin && ceMin > usMin) {
+                    clashes.push(`${ut.code} (${cDay.slice(0, 3)} ${ut.start})`);
+                }
+            }
+        }
+        return Array.from(new Set(clashes));
+    };
+
+    const loadVacantRooms = async (fac = roomFaculty, d = roomDay, t = roomTime) => {
+        setRoomsLoading(true);
+        try {
+            const params = new URLSearchParams();
+            if (fac) params.set('faculty', fac);
+            if (d) params.set('day', d);
+            if (t) params.set('time', t);
+            const res = await api.get(`/vacant_rooms?${params.toString()}`);
+            setRoomsData(res);
+        } catch (e) {
+            showToast('Failed to load rooms', 'error');
+        } finally {
+            setRoomsLoading(false);
+        }
+    };
+
     useEffect(() => { 
         if (user?.courses) setLocalUserGroups(user.courses.map(c => String(c.gid))); 
         if (user?.auto_register) setLocalAutoReg(user.auto_register.map(gi => typeof gi === 'object' ? String(gi.gid) : String(gi)));
@@ -69,7 +125,7 @@ export default function ToolsView({ user, isVisible, onDeepNavChange, onUpdateAu
         let next = 'search';
         if (cur === 'roster' || cur === 'session') next = 'hub';
         else if (cur === 'hub') next = groupList ? 'groups' : 'search';
-        else if (cur === 'groups') next = 'search';
+        else if (cur === 'groups' || cur === 'rooms') next = 'search';
         
         viewRef.current = next;
         setView(next);
@@ -148,9 +204,12 @@ export default function ToolsView({ user, isVisible, onDeepNavChange, onUpdateAu
         }
 
         try {
+            const cachedSlots = Array.isArray(g.timetable) && g.timetable.length > 0
+                ? g.timetable.map(s => `${s.day} ${s.start}-${s.end} | ${s.loc}`).join(' | ')
+                : null;
             const [sessRes, ttRes] = await Promise.all([
                 api.get(`/course_details?gid=${g.id}&matric=${user.matric}`),
-                api.get(`/tools/timetable?gid=${g.id}`)
+                cachedSlots ? Promise.resolve({ timetable: cachedSlots }) : api.get(`/tools/timetable?gid=${g.id}`)
             ]);
             setHubSessions(sessRes);
             setHubTimetable(ttRes?.timetable || 'No Timetable');
@@ -419,14 +478,34 @@ export default function ToolsView({ user, isVisible, onDeepNavChange, onUpdateAu
                             )}
                         
                         {/* Registered courses list */}
+                        <button
+                            className="btn"
+                            onClick={() => {
+                                setViewWithNavigation('rooms');
+                                loadVacantRooms();
+                            }}
+                            style={{
+                                width: '100%',
+                                marginTop: '14px',
+                                borderColor: 'var(--primary)',
+                                color: 'var(--primary)',
+                                padding: '9px 12px',
+                                fontSize: '0.74rem',
+                                fontWeight: 'bold',
+                                background: 'rgba(0, 243, 255, 0.05)'
+                            }}
+                        >
+                            🏫 VACANT ROOM / EMPTY LAB FINDER
+                        </button>
+
                         {user?.courses?.length > 0 && (
-                            <div style={{ marginTop: '30px' }}>
+                            <div style={{ marginTop: '24px' }}>
                                 <div style={{ color: 'var(--primary)', marginBottom: '15px', textAlign: 'center', fontSize: '0.8rem', fontWeight: 'bold' }}>
                                     YOUR REGISTERED COURSES
                                 </div>
                                 {user.courses.map(g => (
                                     <div key={g.gid} className="course-card" style={{padding: '12px', marginBottom:'10px', display:'block', minHeight: 'auto', borderColor: 'var(--grid-line)'}} 
-                                        onClick={() => selectGroup({ id: g.gid, code: g.code, group: g.group, name: g.name })}>
+                                        onClick={() => selectGroup({ id: g.gid, code: g.code, group: g.group, name: g.name, lecturers: g.lecturers })}>
                                         <div style={{display:'flex', justifyContent:'space-between', alignItems: 'center'}}>
                                             <span className="cc-code" style={{color:'#fff', marginBottom:0, fontSize: '0.9rem'}}>{g.code} {g.group}</span>
                                             <span style={{color:'var(--accent)', fontSize:'0.7rem'}}>ID: {g.gid}</span>
@@ -453,8 +532,10 @@ export default function ToolsView({ user, isVisible, onDeepNavChange, onUpdateAu
                 <div style={{ width: '100%', maxWidth: '400px' }}>
                     <div style={{color:'var(--primary)', marginBottom:'15px', textAlign:'center', fontSize: '0.9rem'}}>{selectedItem?.n}</div>
                     {!groupList ? <><Skeleton/><Skeleton/></> : groupList.length === 0 ? <div style={{textAlign:'center', color: '#888'}}>NO GROUPS</div> : 
-                        groupList.map(g => (
-                            <div key={g.id} className="course-card" style={{padding: '10px 12px', marginBottom:'8px', display:'block', minHeight: 'auto'}} onClick={() => selectGroup(g)}>
+                        groupList.map(g => {
+                            const clashes = findClashes(g.timetable, g.id);
+                            return (
+                            <div key={g.id} className="course-card" style={{padding: '10px 12px', marginBottom:'8px', display:'block', minHeight: 'auto', borderColor: clashes.length ? 'rgba(255, 85, 85, 0.5)' : 'var(--grid-line)'}} onClick={() => selectGroup(g)}>
                                 <div style={{display:'flex', justifyContent:'space-between'}}>
                                     <span className="cc-code" style={{color:'#fff', marginBottom:0}}>{g.code} {g.group}</span>
                                     <span style={{color:'var(--accent)', fontSize:'0.75rem'}}>ID: {g.id}</span>
@@ -463,8 +544,18 @@ export default function ToolsView({ user, isVisible, onDeepNavChange, onUpdateAu
                                     <span style={{fontSize: '0.7rem'}}>{g.name}</span>
                                     <span style={{ color: '#0f0', fontWeight: 'bold', fontSize: '0.7rem' }}>{g.students || 0} Registered</span>
                                 </div>
+                                {g.lecturers?.length > 0 && (
+                                    <div style={{ fontSize: '0.64rem', color: 'var(--primary)', marginTop: '4px', opacity: 0.85 }}>
+                                        👤 {g.lecturers.map(l => l.name).join(', ')}
+                                    </div>
+                                )}
+                                {clashes.length > 0 && (
+                                    <div style={{ fontSize: '0.64rem', color: '#f55', marginTop: '4px', fontWeight: 'bold' }}>
+                                        ⚠ CLASH: {clashes.join(', ')}
+                                    </div>
+                                )}
                             </div>
-                        ))
+                        );})
                     }
                 </div>
             )}
@@ -474,6 +565,29 @@ export default function ToolsView({ user, isVisible, onDeepNavChange, onUpdateAu
                     <div className="tools-hub-header">
                         <div className="hub-title" style={{ fontSize: '1.2rem', marginBottom: '5px'}}>{activeGroup.code} {activeGroup.group}</div>
                         <div className="hub-meta" style={{ marginBottom: '5px'}}>{activeGroup.name} | ID: {activeGroup.id}</div>
+                        {activeGroup.lecturers?.length > 0 && (
+                            <div style={{ display: 'flex', justifyContent: 'center', flexWrap: 'wrap', gap: '5px', marginBottom: '8px' }}>
+                                {activeGroup.lecturers.map(l => (
+                                    <button
+                                        key={l.staff_no || l.name}
+                                        className="btn"
+                                        onClick={() => onOpenStaff && l.staff_no && onOpenStaff(l.staff_no, l.name)}
+                                        style={{ padding: '2px 8px', fontSize: '0.62rem', borderColor: 'rgba(0,243,255,0.3)', color: 'var(--primary)' }}
+                                    >
+                                        👤 {l.name}
+                                    </button>
+                                ))}
+                            </div>
+                        )}
+                        {(() => {
+                            const clashes = findClashes(activeGroup.timetable, activeGroup.id);
+                            if (!clashes.length) return null;
+                            return (
+                                <div style={{ fontSize: '0.68rem', color: '#f55', fontWeight: 'bold', marginBottom: '8px', padding: '4px 8px', border: '1px solid rgba(255,85,85,0.4)', borderRadius: '4px', background: 'rgba(255,0,0,0.06)' }}>
+                                    ⚠ TIMETABLE CLASH: {clashes.join(', ')}
+                                </div>
+                            );
+                        })()}
                         
                         {/* Timetable text line */}
                         <div style={{ fontSize: '0.72rem', color: 'var(--primary)', marginBottom: '15px', padding: '5px 8px', background: 'rgba(0,243,255,0.05)', borderRadius: '4px' }}>
@@ -673,6 +787,70 @@ export default function ToolsView({ user, isVisible, onDeepNavChange, onUpdateAu
                                     </div>
                                 </div>
                             ))}
+                        </div>
+                    )}
+                </div>
+            )}
+            {view === 'rooms' && (
+                <div style={{ width: '100%', maxWidth: '450px' }}>
+                    <div style={{ color: 'var(--primary)', fontWeight: 'bold', fontSize: '0.9rem', textAlign: 'center', marginBottom: '10px' }}>
+                        VACANT ROOM / LAB FINDER
+                    </div>
+                    <div style={{ display: 'flex', gap: '6px', marginBottom: '12px', flexWrap: 'wrap' }}>
+                        <select
+                            className="t-input"
+                            value={roomFaculty}
+                            onChange={e => { setRoomFaculty(e.target.value); loadVacantRooms(e.target.value, roomDay, roomTime); }}
+                            style={{ flex: 1, minWidth: '100px', padding: '6px', background: '#111', color: '#fff', fontSize: '0.72rem' }}
+                        >
+                            <option value="">All Faculties</option>
+                            {(roomsData?.faculties || []).map(f => <option key={f} value={f}>{f}</option>)}
+                        </select>
+                        <select
+                            className="t-input"
+                            value={roomDay}
+                            onChange={e => { setRoomDay(e.target.value); loadVacantRooms(roomFaculty, e.target.value, roomTime); }}
+                            style={{ flex: 1, minWidth: '100px', padding: '6px', background: '#111', color: '#fff', fontSize: '0.72rem' }}
+                        >
+                            <option value="">Today ({roomsData?.day || 'AUTO'})</option>
+                            {['MONDAY', 'TUESDAY', 'WEDNESDAY', 'THURSDAY', 'FRIDAY'].map(d => <option key={d} value={d}>{d}</option>)}
+                        </select>
+                        <input
+                            type="time"
+                            className="t-input"
+                            value={roomTime}
+                            onChange={e => { setRoomTime(e.target.value); loadVacantRooms(roomFaculty, roomDay, e.target.value); }}
+                            style={{ padding: '6px', background: '#111', color: 'var(--primary)', fontSize: '0.72rem' }}
+                        />
+                    </div>
+                    {roomsLoading ? (
+                        <><Skeleton type="session-row" /><Skeleton type="session-row" /></>
+                    ) : !roomsData ? null : (
+                        <div style={{ maxHeight: '60vh', overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: '6px' }}>
+                            <div style={{ fontSize: '0.68rem', color: '#0f0', fontWeight: 'bold' }}>
+                                VACANT NOW ({roomsData.vacant?.length || 0})
+                            </div>
+                            {(roomsData.vacant || []).map((r, i) => (
+                                <div key={i} style={{ padding: '8px 10px', border: '1px solid var(--grid-line)', borderLeft: '3px solid #0f0', borderRadius: '4px', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                                    <span style={{ color: '#fff', fontWeight: 'bold', fontSize: '0.78rem' }}>{r.room}</span>
+                                    <span style={{ color: '#0f0', fontSize: '0.66rem' }}>
+                                        Free until {r.free_until}{r.next_course ? ` (${r.next_course})` : ''}
+                                    </span>
+                                </div>
+                            ))}
+                            {roomsData.occupied?.length > 0 && (
+                                <>
+                                    <div style={{ fontSize: '0.68rem', color: '#f55', fontWeight: 'bold', marginTop: '10px' }}>
+                                        IN USE ({roomsData.occupied.length})
+                                    </div>
+                                    {roomsData.occupied.map((r, i) => (
+                                        <div key={i} style={{ padding: '8px 10px', border: '1px solid var(--grid-line)', borderLeft: '3px solid #f55', borderRadius: '4px', display: 'flex', justifyContent: 'space-between', alignItems: 'center', opacity: 0.75 }}>
+                                            <span style={{ color: '#ccc', fontSize: '0.75rem' }}>{r.room}</span>
+                                            <span style={{ color: '#f55', fontSize: '0.66rem' }}>{r.course} until {r.until}</span>
+                                        </div>
+                                    ))}
+                                </>
+                            )}
                         </div>
                     )}
                 </div>

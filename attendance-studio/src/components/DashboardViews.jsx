@@ -51,7 +51,7 @@ export const getStats = (sessions) => {
 // COMPONENTS
 // ============================================================================
 
-export const DashboardHeader = memo(function DashboardHeader({ user, onLogout, onRestartTutorial, notifCount }) {
+export const DashboardHeader = memo(function DashboardHeader({ user, onLogout, onRestartTutorial, onOpenAcademics }) {
     return (
         <div className="nav-header" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
             <div style={{ display: 'flex', alignItems: 'center', gap: '15px', minWidth: 0 }}>
@@ -80,6 +80,15 @@ export const DashboardHeader = memo(function DashboardHeader({ user, onLogout, o
             </div>
             
             <div className="header-actions" style={{ alignItems: 'center', flexShrink: 0, display: 'flex', gap: '6px' }}>
+                {onOpenAcademics && (
+                    <button
+                        className="back-btn"
+                        onClick={onOpenAcademics}
+                        style={{ borderColor: 'var(--primary)', color: 'var(--primary)', padding: '5px 10px', fontSize: '0.7rem', fontWeight: 'bold' }}
+                    >
+                        ACADEMICS
+                    </button>
+                )}
                 <button 
                     id="tutorial-btn"
                     className="back-btn" 
@@ -187,7 +196,7 @@ export const ExpandedProgress = ({ stat, animKey, isFirstExpand, statContent, c,
     );
 };
 
-export const TimetableList = memo(function TimetableList({ timetable, courses, loading, expandedGid, onExpand, sessionsForExpanded, isLoadingSessions, pollStatus, onRetryFetches, onAction, onExempt, onAutoscan, onCancelAutoscan, actionLoading, isVisible }) {
+export const TimetableList = memo(function TimetableList({ timetable, courses, loading, expandedGid, onExpand, isVisible, liveClassStats, onOpenStaff }) {
     const initialMountTime = useRef(Date.now());
     const containerRef = useRef(null);
 
@@ -251,53 +260,13 @@ export const TimetableList = memo(function TimetableList({ timetable, courses, l
         return () => ro.disconnect();
     }, [timetable?.length]);
 
-    const pollingCourses = courses?.filter(c => pollStatus?.[c.gid] === 'polling') || [];
-    const exhaustedCourses = courses?.filter(c => pollStatus?.[c.gid] === 'exhausted') || [];
-    // Courses that have no slots yet (not yet marked success)
-    const missingCourses = exhaustedCourses.filter(c => !timetable?.some(t => String(t.gid) === String(c.gid)));
-
-    // True global load: no courses at all — user has no registered classes
-    if (loading && (!courses || courses.length === 0)) {
-        return (
-            <div className="timetable-grid">
-                {[1,2,3,4].map(i => <Skeleton key={i} type="course-card" />)}
-            </div>
-        );
-    }
-
     // No courses registered at all (from database)
     if (!loading && (!courses || courses.length === 0)) {
         return <div style={{ textAlign: 'center', padding: '100px 20px', color: '#555', fontSize: '0.8rem', letterSpacing: '2px' }}>NO CLASSES REGISTERED</div>;
     }
 
-    // All courses are still polling and timetable is empty — full loading view
-    if (!timetable?.length && pollingCourses.length === courses?.length) {
-        return (
-            <div className="timetable-grid" style={{ padding: '0 10px 40px 10px', marginTop: '20px' }}>
-                <div style={{ textAlign: 'center', color: 'var(--primary)', marginBottom: '15px', fontSize: '0.8rem', letterSpacing: '1px', fontWeight: 'bold' }}>FETCHING SCHEDULES...</div>
-                {courses.map((c, i) => (
-                    <div key={i} style={{ marginBottom: '15px' }}>
-                        <div style={{ fontSize: '0.75rem', fontWeight: 'bold', color: '#fff', marginBottom: '5px' }}>{c.code || c.name}</div>
-                        <Skeleton type="session-row" />
-                    </div>
-                ))}
-            </div>
-        );
-    }
-
-    // All exhausted, nothing loaded — retry view
-    if (!timetable?.length && missingCourses.length > 0 && pollingCourses.length === 0) {
-        return (
-            <div style={{ textAlign: 'center', padding: '60px 20px', display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '15px' }}>
-                <div style={{ color: '#555', fontSize: '0.85rem', letterSpacing: '1px', fontWeight: 'bold' }}>COULD NOT LOAD SCHEDULES</div>
-                <div style={{ fontSize: '0.7rem', color: '#444', maxWidth: '250px', textAlign: 'center', lineHeight: 1.5 }}>
-                    {missingCourses.map(c => c.code || c.name).join(', ')}
-                </div>
-                <button className="btn" onClick={onRetryFetches} style={{ borderColor: 'var(--primary)', color: 'var(--primary)', padding: '8px 20px', fontWeight: 'bold', cursor: 'pointer' }}>
-                    RETRY FETCH
-                </button>
-            </div>
-        );
+    if (!loading && (!timetable || timetable.length === 0)) {
+        return <div style={{ textAlign: 'center', padding: '60px 20px', color: '#666', fontSize: '0.8rem', letterSpacing: '1px' }}>NO TIMETABLE SLOTS AVAILABLE</div>;
     }
 
     const getCourse = (gid) => courses?.find(c => c.gid === gid);
@@ -320,36 +289,6 @@ export const TimetableList = memo(function TimetableList({ timetable, courses, l
         <div style={{ display: 'flex', flexDirection: 'column', flex: '1 1 auto', minHeight: 0 }}>
             <div style={{ display: 'flex', flexDirection: 'row', flex: 1, minHeight: 0, position: 'relative' }}>
                 <div className="timetable-grid" style={{ flex: 1, display: 'flex', flexDirection: 'column', gap: 'clamp(4px, 1vh, 10px)', marginTop: '5px', padding: '0 10px 40px 45px', overflowY: 'auto', position: 'relative' }} ref={containerRef}>
-
-                    {/* ── Inline: Still-loading courses ── */}
-                    {pollingCourses.length > 0 && (
-                        <div style={{ marginBottom: '5px' }}>
-                            <div style={{ fontSize: '0.65rem', color: 'var(--primary)', letterSpacing: '1px', fontWeight: 'bold', marginBottom: '6px', opacity: 0.8 }}>
-                                FETCHING SCHEDULES...
-                            </div>
-                            {pollingCourses.map((c, i) => (
-                                <div key={i} style={{ marginBottom: '8px' }}>
-                                    <div style={{ fontSize: '0.7rem', color: '#888', marginBottom: '4px' }}>{c.code || c.name}</div>
-                                    <Skeleton type="session-row" />
-                                </div>
-                            ))}
-                        </div>
-                    )}
-
-                    {/* ── Inline: Failed / exhausted courses (with retry) ── */}
-                    {missingCourses.length > 0 && pollingCourses.length === 0 && (
-                        <div style={{ marginBottom: '10px', padding: '10px 12px', border: '1px solid rgba(255,0,0,0.2)', borderLeft: '3px solid #f00', borderRadius: '4px', background: 'rgba(255,0,0,0.04)', display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '10px' }}>
-                            <div>
-                                <div style={{ fontSize: '0.7rem', color: '#f00', fontWeight: 'bold', marginBottom: '3px' }}>FAILED TO LOAD</div>
-                                <div style={{ fontSize: '0.65rem', color: '#888', lineHeight: 1.4 }}>
-                                    {missingCourses.map(c => c.code || c.name).join(', ')}
-                                </div>
-                            </div>
-                            <button className="btn" onClick={onRetryFetches} style={{ flexShrink: 0, borderColor: 'var(--primary)', color: 'var(--primary)', padding: '5px 12px', fontSize: '0.65rem', fontWeight: 'bold' }}>
-                                RETRY
-                            </button>
-                        </div>
-                    )}
 
                     {/* Global Timeline Overlay — only show after first real measurement */}
 
@@ -451,12 +390,64 @@ export const TimetableList = memo(function TimetableList({ timetable, courses, l
                                                     </div>
                                                 </div>
                                                 <div style={{ display: 'flex', flexDirection: 'column', flex: 1, minWidth: 0 }}>
-                                                    <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                                                    <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
                                                         <span style={{ fontSize: 'clamp(0.7rem, 1.5vh, 0.8rem)', fontWeight: 'bold', color: '#fff', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{t.code}</span>
+                                                        {isOngoing && (() => {
+                                                            const live = liveClassStats?.[String(t.gid)];
+                                                            if (!live) {
+                                                                return (
+                                                                    <span style={{ fontSize: '0.58rem', color: 'var(--primary)', opacity: 0.75, letterSpacing: '0.5px' }}>
+                                                                        ● LIVE...
+                                                                    </span>
+                                                                );
+                                                            }
+                                                            return (
+                                                                <span style={{
+                                                                    display: 'inline-flex',
+                                                                    alignItems: 'center',
+                                                                    gap: '5px',
+                                                                    fontSize: '0.62rem',
+                                                                    fontWeight: 'bold',
+                                                                    padding: '1px 7px',
+                                                                    borderRadius: '10px',
+                                                                    background: live.qr_active ? 'rgba(0, 255, 0, 0.12)' : 'rgba(0, 243, 255, 0.1)',
+                                                                    border: `1px solid ${live.qr_active ? 'rgba(0, 255, 0, 0.45)' : 'rgba(0, 243, 255, 0.35)'}`,
+                                                                    color: live.qr_active ? '#0f0' : 'var(--primary)',
+                                                                    whiteSpace: 'nowrap'
+                                                                }}>
+                                                                    <span>● {live.present}/{live.total}</span>
+                                                                    {live.qr_active ? (
+                                                                        <span style={{ color: '#0f0', fontSize: '0.54rem' }}>QR LIVE</span>
+                                                                    ) : !live.has_session ? (
+                                                                        <span style={{ color: '#888', fontSize: '0.54rem' }}>NO QR</span>
+                                                                    ) : null}
+                                                                </span>
+                                                            );
+                                                        })()}
                                                         <span className="desktop-meta" style={{ fontSize: '0.65rem', color: 'var(--text-dim)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{c?.name}</span>
                                                     </div>
-                                                    <div className="desktop-meta" style={{ fontSize: '0.6rem', color: '#888', textTransform: 'uppercase', marginTop: '2px' }}>
-                                                        {t.group} • {t.loc}
+                                                    <div className="desktop-meta" style={{ fontSize: '0.6rem', color: '#888', textTransform: 'uppercase', marginTop: '2px', display: 'flex', flexWrap: 'wrap', gap: '6px', alignItems: 'center' }}>
+                                                        <span>{t.group} • {t.loc}</span>
+                                                        {(t.lecturers || c?.lecturers || []).slice(0, 2).map(l => (
+                                                            <span
+                                                                key={l.staff_no || l.name}
+                                                                onClick={(e) => {
+                                                                    if (onOpenStaff && l.staff_no) {
+                                                                        e.stopPropagation();
+                                                                        onOpenStaff(l.staff_no, l.name);
+                                                                    }
+                                                                }}
+                                                                style={{
+                                                                    color: 'var(--primary)',
+                                                                    cursor: l.staff_no ? 'pointer' : 'default',
+                                                                    textTransform: 'none',
+                                                                    opacity: 0.85,
+                                                                    textDecoration: l.staff_no ? 'underline' : 'none'
+                                                                }}
+                                                            >
+                                                                {l.name}
+                                                            </span>
+                                                        ))}
                                                     </div>
                                                 </div>
                                             </div>
@@ -480,6 +471,16 @@ export const TimetableList = memo(function TimetableList({ timetable, courses, l
 export const ActivityList = memo(function ActivityList({ following, organizerDetails, onSelect }) {
     return (
         <div style={{ display: 'flex', flexDirection: 'column', gap: '8px', padding: '10px' }}>
+            <div style={{
+                fontSize: '0.72rem',
+                fontWeight: 'bold',
+                letterSpacing: '1.5px',
+                color: '#888',
+                paddingBottom: '4px',
+                borderBottom: '1px solid var(--grid-line)'
+            }}>
+                FOLLOWING SOURCES
+            </div>
             {following?.length === 0 && <div style={{textAlign:'center', color:'#555', padding:'20px'}}>NO ACTIVITIES FOLLOWED</div>}
 
             {following?.map(oid => {

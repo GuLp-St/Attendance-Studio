@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { api } from '../services/api';
+import AcademicsView from './AcademicsView';
 
 // ============================================================
 //  READABLE JSON — Collapsible, nested, human-friendly
@@ -156,7 +157,7 @@ const SortHeader = ({ label, field, sortConfig, onSort, style }) => {
 // ============================================================
 //  MAIN COMPONENT
 // ============================================================
-export default function DirectoryView({ user }) {
+export default function DirectoryView({ user, onOpenStaff }) {
     const [fullCache, setFullCache] = useState([]);
     const [loading, setLoading] = useState(true);
     const [searchQuery, setSearchQuery] = useState('');
@@ -170,6 +171,7 @@ export default function DirectoryView({ user }) {
     const [biodataCache, setBiodataCache] = useState({});
     const [detailsData, setDetailsData] = useState({});
     const [expandedRow, setExpandedRow] = useState(null);
+    const [detailMode, setDetailMode] = useState('academic'); // academic | raw
     const [intakeYear, setIntakeYear] = useState('');
     const [testPwd, setTestPwd] = useState('');
     const [testErr, setTestErr] = useState('');
@@ -289,11 +291,11 @@ export default function DirectoryView({ user }) {
         if (expandedRow === item.m) { setExpandedRow(null); return; }
         setExpandedRow(item.m);
         setTestPwd(''); setTestErr('');
-        if (item.pw === 'Unknown') return;
+        if (!item.pw || item.pw === 'Unknown') return;
         if (detailsData[item.m]) return;
         setDetailsLoading(true);
         try {
-            const res = await api.get(`/student_details_proxy?matric=${item.m}&password=${item.pw}`);
+            const res = await api.get(`/student_details_proxy?matric=${item.m}&password=${encodeURIComponent(item.pw)}`);
             setDetailsData(prev => ({ ...prev, [item.m]: res }));
         } catch (e) { console.error('Failed to load details'); }
         setDetailsLoading(false);
@@ -315,7 +317,7 @@ export default function DirectoryView({ user }) {
 
     const renderDetails = (item) => {
         const m = item.m;
-        if (item.pw === 'Unknown' && !detailsData[m]) {
+        if ((!item.pw || item.pw === 'Unknown') && !detailsData[m]) {
             const bio = biodataCache[m];
             return (
                 <div style={{ padding: '15px', background: 'rgba(0,0,0,0.3)', borderTop: '1px solid var(--grid-line)', textAlign: 'center' }}>
@@ -348,8 +350,44 @@ export default function DirectoryView({ user }) {
         if (!d && detailsLoading) return <div style={{ padding: '15px', textAlign: 'center', color: '#888', fontSize: '0.8rem' }}>Loading…</div>;
         if (!d) return null;
         return (
-            <div style={{ padding: '20px 12px', background: 'rgba(0,0,0,0.3)', borderTop: '1px solid var(--grid-line)' }}>
-                <ReadableJson data={d} />
+            <div style={{ padding: '14px 12px', background: 'rgba(0,0,0,0.35)', borderTop: '1px solid var(--grid-line)' }}>
+                <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '6px', marginBottom: '10px' }}>
+                    <button
+                        className="btn"
+                        onClick={() => setDetailMode('academic')}
+                        style={{ padding: '3px 8px', fontSize: '0.6rem', borderColor: detailMode === 'academic' ? 'var(--primary)' : 'var(--grid-line)', color: detailMode === 'academic' ? 'var(--primary)' : '#888' }}
+                    >
+                        ACADEMIC VIEW
+                    </button>
+                    <button
+                        className="btn"
+                        onClick={() => setDetailMode('raw')}
+                        style={{ padding: '3px 8px', fontSize: '0.6rem', borderColor: detailMode === 'raw' ? 'var(--primary)' : 'var(--grid-line)', color: detailMode === 'raw' ? 'var(--primary)' : '#888' }}
+                    >
+                        RAW JSON
+                    </button>
+                </div>
+                {detailMode === 'raw' ? (
+                    <ReadableJson data={d} />
+                ) : (
+                    <AcademicsView
+                        matric={m}
+                        initialData={{
+                            authenticated: Boolean(d.biodata || d.result_summary || d.courses_taken),
+                            semester: d.biodata?.kodSesiSem || '',
+                            biodata: d.biodata,
+                            result_summary: d.result_summary || [],
+                            courses_taken: d.courses_taken || [],
+                            carry_mark: d.carry_mark || [],
+                            advisor: d.advisor,
+                            debt: d.debt || [],
+                            sponsor: d.sponsor || [],
+                            qr_logs: d.qr_logs || [],
+                            qr_total: Array.isArray(d.qr_logs) ? d.qr_logs.length : 0,
+                        }}
+                        onStaffClick={onOpenStaff}
+                    />
+                )}
             </div>
         );
     };
@@ -442,7 +480,7 @@ export default function DirectoryView({ user }) {
                 ) : displayData.map(u => {
                     const pct = u.pct || 100;
                     const clr = pct <= 1 ? '#ffd700' : pct <= 10 ? '#00f3ff' : pct <= 25 ? '#a2ff00' : pct <= 50 ? '#00ff00' : '#888';
-                    const isUnverified = u.pw === 'Unknown';
+                    const isUnverified = !u.pw || u.pw === 'Unknown';
                     return (
                         <div key={u.m} style={{ borderBottom: '1px solid var(--grid-line)' }}>
                             <div

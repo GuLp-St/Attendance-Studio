@@ -38,13 +38,10 @@ export default function AdminPanel() {
   useEffect(() => { getDirectory().then(setDirectory).catch(() => {}) }, []);
 
   // Sync Manager State
-  const [formSync, setFormSync] = useState({ classStart: 0, actStart: 0, actMonths: 6 });
+  const [formSync, setFormSync] = useState({ actStart: 107000, actMonths: 6 });
+  const [selectedSyncFaculty, setSelectedSyncFaculty] = useState('');
   const [priorityCourses, setPriorityCourses] = useState([]);
   const [courseSearch, setCourseSearch] = useState('');
-
-  // Priority Student IDs
-  const [priorityStudentIds, setPriorityStudentIds] = useState([]);
-  const [studentIdSearch, setStudentIdSearch] = useState('');
 
   // Dirty state tracking for floating save button
   const [dirty, setDirty] = useState({});
@@ -53,12 +50,12 @@ export default function AdminPanel() {
 
   // Per-job running state (client-side lock)
   const [jobRunning, setJobRunning] = useState({
-    class: false, student: false, activity: false, verify: false, autojobs: false
+    class: false, student: false, activity: false, autojobs: false
   });
 
   // Per-job log output displayed in textareas
   const [jobLogs, setJobLogs] = useState({
-    class: 'Ready...', student: 'Ready...', activity: 'Ready...', verify: 'Ready...', autojobs: 'Awaiting trigger...'
+    class: 'Ready...', student: 'Ready...', activity: 'Ready...', autojobs: 'Awaiting trigger...'
   });
   const logTextRefs = useRef({});
 
@@ -98,12 +95,10 @@ export default function AdminPanel() {
 
       if (res.config) {
         setFormSync({
-          classStart: res.config.start_id || 100000,
           actStart: res.config.act_start_id || 107000,
           actMonths: res.config.act_months || 6,
         });
         setPriorityCourses(res.config.priority_courses || []);
-        setPriorityStudentIds(res.config.priority_student_ids || []);
       }
 
 
@@ -119,10 +114,8 @@ export default function AdminPanel() {
       const payload = { key, type: 'save_settings' };
       let hasSomething = false;
 
-      if (dirty.sync_class) { payload.last_scanned = formSync.classStart; hasSomething = true; }
       if (dirty.sync_activity) { payload.act_start_id = formSync.actStart; payload.act_months = formSync.actMonths; hasSomething = true; }
       if (dirty.priority_courses) { payload.priority_courses = priorityCourses; hasSomething = true; }
-      if (dirty.priority_students) { payload.priority_student_ids = priorityStudentIds; hasSomething = true; }
       if (dirty.system_account || dirty.manual_mode) {
         payload.system_matric = manualMode ? manualMatric : (autoAccounts[autoIndex]?.matric || '');
         payload.system_pwd = manualMode ? manualPwd : (autoAccounts[autoIndex]?.password || '');
@@ -139,18 +132,16 @@ export default function AdminPanel() {
 
   const pendingCount = Object.values(dirty).filter(Boolean).length;
 
-  const triggerSync = async (type, mode = 'auto') => {
+  const triggerSync = async (type) => {
     if (jobRunning[type]) return;
-    const label = type === 'class' && mode === 'backfill' ? 'CLASS GAP BACKFILL' : `${type.toUpperCase()} Sync`;
+    const label = type === 'class'
+      ? (selectedSyncFaculty ? `FACULTY SYNC (${selectedSyncFaculty})` : 'ALL FACULTIES SYNC')
+      : `${type.toUpperCase()} Sync`;
     if (!await confirm(`Start ${label}?`)) return;
     const endpoint = type === 'class' ? '/admin_sync_class' : type === 'student' ? '/admin_sync_student' : '/admin_sync_activity';
     const params = new URLSearchParams({ key });
-    if (type === 'class') {
-      params.set('mode', mode);
-      if (dirty.sync_class && formSync.classStart) {
-        params.set('start_id', String(formSync.classStart));
-        setDirty(prev => ({ ...prev, sync_class: false }));
-      }
+    if (type === 'class' && selectedSyncFaculty) {
+      params.set('faculty', selectedSyncFaculty);
     }
     setJobRunning(prev => ({ ...prev, [type]: true }));
     setJobLogs(prev => ({ ...prev, [type]: 'Running...' }));
@@ -163,24 +154,6 @@ export default function AdminPanel() {
       setJobLogs(prev => ({ ...prev, [type]: `Error: ${e.message}` }));
     } finally {
       setJobRunning(prev => ({ ...prev, [type]: false }));
-      loadData();
-    }
-  };
-
-  const triggerVerify = async () => {
-    if (jobRunning.verify) return;
-    if (!await confirm('Start Directory Verification?')) return;
-    setJobRunning(prev => ({ ...prev, verify: true }));
-    setJobLogs(prev => ({ ...prev, verify: 'Running...' }));
-    try {
-      const res = await fetch(`/api/admin_verify_directory?key=${key}`);
-      const text = await res.text();
-      setJobLogs(prev => ({ ...prev, verify: text }));
-      setTimeout(() => { const el = logTextRefs.current['verify']; if (el) el.scrollTop = el.scrollHeight; }, 50);
-    } catch (e) {
-      setJobLogs(prev => ({ ...prev, verify: `Error: ${e.message}` }));
-    } finally {
-      setJobRunning(prev => ({ ...prev, verify: false }));
       loadData();
     }
   };
@@ -281,15 +254,6 @@ export default function AdminPanel() {
       }).slice(0, 5)
     : [];
 
-  const studentMatches = studentIdSearch.length >= 2
-    ? directory.filter(u => {
-        if (u.t !== 's') return false;
-        const q = studentIdSearch.toUpperCase().replace(/\s+/g, '');
-        return (u.m || '').toUpperCase().includes(q) ||
-               (u.n || '').toUpperCase().replace(/\s+/g, '').includes(q);
-      }).slice(0, 5)
-    : [];
-
   if (!isAuthenticated) return (
     <div style={{ textAlign: 'center', padding: '50px 0' }}>
       <input type="password" className="t-input" placeholder="ENTER KEY"
@@ -306,7 +270,6 @@ export default function AdminPanel() {
     { key: 'class', label: 'CLASS', color: 'var(--primary)' },
     { key: 'student', label: 'STUDENT', color: '#0f0' },
     { key: 'activity', label: 'ACTIVITY', color: 'var(--accent)' },
-    { key: 'verify', label: 'VERIFY', color: '#0ff' },
     { key: 'autojobs', label: 'AUTO JOBS', color: '#f0f' },
   ];
 
@@ -410,47 +373,9 @@ export default function AdminPanel() {
                   {manualTestStatus === 'testing' ? 'TESTING...' : 'VALIDATE'}
                 </button>
               )}
+              </div>
             </div>
           )}
-
-          {/* Priority Student IDs */}
-          <div style={{ marginTop: '15px', background: 'rgba(0,0,0,0.3)', padding: '10px', borderRadius: '4px' }}>
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '8px' }}>
-              <span style={{ fontSize: '0.65rem', color: '#aaa', fontWeight: 'bold' }}>PRIORITY STUDENT IDs (VERIFY FIRST)</span>
-              <RunBtn type="verify" color="var(--primary)" label="RUN VERIFY" onClick={triggerVerify} />
-            </div>
-            <div style={{ display: 'flex', flexWrap: 'wrap', gap: '5px', marginBottom: '8px' }}>
-              {priorityStudentIds.length === 0 && <span style={{ color: '#555', fontSize: '0.7rem' }}>None — LRV queue used</span>}
-              {priorityStudentIds.map(id => (
-                <div key={id} style={{ background: 'rgba(0,255,255,0.08)', border: '1px solid var(--primary)', color: 'var(--primary)', padding: '2px 6px', borderRadius: '4px', fontSize: '0.7rem', display: 'flex', alignItems: 'center', gap: '5px' }}>
-                  {id}
-                  <span style={{ cursor: 'pointer', color: '#f00' }} onClick={() => { setPriorityStudentIds(prev => prev.filter(x => x !== id)); markDirty('priority_students'); }}>✕</span>
-                </div>
-              ))}
-            </div>
-            <div style={{ position: 'relative' }}>
-              <input type="text" className="t-input" placeholder="Search student matric/name..."
-                value={studentIdSearch} onChange={e => setStudentIdSearch(e.target.value)}
-                style={{ padding: '6px', fontSize: '0.8rem' }} />
-              {studentMatches.length > 0 && (
-                <div className="results-list" style={{ display: 'block', zIndex: 10, border: '1px solid var(--primary)' }}>
-                  {studentMatches.map(u => (
-                    <div key={u.m} className="result-item" onClick={() => {
-                      if (!priorityStudentIds.includes(u.m)) { setPriorityStudentIds(prev => [...prev, u.m]); markDirty('priority_students'); }
-                      setStudentIdSearch('');
-                    }}>
-                      <span style={{ color: 'var(--primary)' }}>{u.m}</span> <span style={{ color: '#fff' }}>{u.n}</span>
-                    </div>
-                  ))}
-                </div>
-              )}
-            </div>
-          </div>
-
-          {/* Verify log textarea */}
-          <textarea readOnly ref={el => logTextRefs.current['verify'] = el}
-            style={{ width: '100%', height: '80px', background: '#000', color: '#0f0', fontFamily: 'monospace', border: '1px solid #333', padding: '5px', fontSize: '0.7rem', marginTop: '12px', boxSizing: 'border-box', resize: 'none' }}
-            value={jobLogs.verify} />
         </div>
 
         {/* ================================================================ */}
@@ -459,21 +384,25 @@ export default function AdminPanel() {
         <div className="admin-section">
           <div className="admin-title">SYNC MANAGER</div>
 
-          {/* Class Sync */}
+          {/* Class Sync (Faculty-based) */}
           <div style={{ borderTop: '1px solid #333', paddingTop: '15px', marginTop: '5px' }}>
-            <div style={{ fontSize: '0.7rem', color: 'var(--primary)', fontWeight: 'bold', marginBottom: '4px' }}>CLASS SYNC (DISCOVERY)</div>
+            <div style={{ fontSize: '0.7rem', color: 'var(--primary)', fontWeight: 'bold', marginBottom: '4px' }}>FACULTY CLASS & TIMETABLE SYNC</div>
             <div style={{ fontSize: '0.65rem', color: '#888', marginBottom: '8px' }}>
-              DB Range: {data?.course_stats?.min_id ?? '—'} – {data?.course_stats?.max_id ?? '—'} ({data?.course_stats?.count ?? 0} courses) | Backfill Cursor: {data?.config?.class_backfill_id ?? 'Auto'}
+              Semester: {data?.config?.current_semester || 'Auto'} | Cached: {data?.course_stats?.count ?? 0} groups across {data?.course_stats?.faculties ?? 0} faculties
             </div>
             <div className="ctrl-row">
-              <input type="number" className="t-input" style={{ flex: 1 }} placeholder="Start ID"
-                value={formSync.classStart} onChange={e => { setFormSync(p => ({ ...p, classStart: e.target.value })); markDirty('sync_class'); }} />
-              <RunBtn type="class" color="var(--primary)" label="RUN" onClick={() => triggerSync('class', 'auto')} />
-              <button className="btn admin-run-btn" disabled={jobRunning.class}
-                style={{ borderColor: jobRunning.class ? '#555' : '#0ff', color: jobRunning.class ? '#555' : '#0ff', cursor: jobRunning.class ? 'not-allowed' : 'pointer' }}
-                onClick={() => triggerSync('class', 'backfill')}>
-                BACKFILL
-              </button>
+              <select
+                className="t-input"
+                style={{ flex: 1, background: '#111', color: '#fff' }}
+                value={selectedSyncFaculty}
+                onChange={e => setSelectedSyncFaculty(e.target.value)}
+              >
+                <option value="">ALL FACULTIES</option>
+                {(data?.course_stats?.faculty_codes || []).map(fc => (
+                  <option key={fc} value={fc}>{fc}</option>
+                ))}
+              </select>
+              <RunBtn type="class" color="var(--primary)" label={selectedSyncFaculty ? `SYNC ${selectedSyncFaculty}` : 'SYNC ALL'} onClick={() => triggerSync('class')} />
             </div>
             <textarea readOnly ref={el => logTextRefs.current['class'] = el}
               style={{ width: '100%', height: '70px', background: '#000', color: 'var(--primary)', fontFamily: 'monospace', border: '1px solid #333', padding: '5px', fontSize: '0.7rem', boxSizing: 'border-box', resize: 'none' }}
