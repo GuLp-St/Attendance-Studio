@@ -23,12 +23,14 @@ export default function StaffTimetableModal({ staff, onClose }) {
     }, [staff?.staff_no]);
 
     const days = ['MONDAY', 'TUESDAY', 'WEDNESDAY', 'THURSDAY', 'FRIDAY', 'SATURDAY', 'SUNDAY'];
-    const info = data?.info && typeof data.info === 'object' ? data.info : null;
+    const rawInfo = Array.isArray(data?.info) ? data.info[0] : data?.info;
+    const info = rawInfo && typeof rawInfo === 'object' ? rawInfo : null;
     const slots = Array.isArray(data?.timetable) ? data.timetable : [];
+    const staffTitle = info ? [info.title, info.name].filter(Boolean).join(' ') : (staff?.name || `STAFF ${staff?.staff_no || ''}`);
 
     return (
         <Modal
-            title={staff?.name || `STAFF ${staff?.staff_no || ''}`}
+            title={staffTitle}
             isOpen={!!staff}
             onClose={onClose}
             maxWidth="520px"
@@ -40,20 +42,37 @@ export default function StaffTimetableModal({ staff, onClose }) {
                     border: '1px solid rgba(0, 243, 255, 0.25)',
                     background: 'rgba(0, 243, 255, 0.04)',
                     fontSize: '0.75rem',
-                    color: '#ccc'
+                    color: '#ccc',
+                    display: 'flex',
+                    alignItems: 'center',
+                    gap: '12px'
                 }}>
-                    <div style={{ color: 'var(--primary)', fontWeight: 'bold', marginBottom: '4px' }}>
-                        STAFF ID: {staff?.staff_no}
-                    </div>
-                    {info && (
-                        <div style={{ display: 'flex', flexDirection: 'column', gap: '2px', color: '#aaa', fontSize: '0.72rem' }}>
-                            {(info.email || info.emel) && <span>Email: {info.email || info.emel}</span>}
-                            {(info.fakulti || info.namaFakulti || info.jabatan) && (
-                                <span>Dept: {info.fakulti || info.namaFakulti || info.jabatan}</span>
-                            )}
-                            {(info.jawatan || info.gelaran) && <span>Role: {info.jawatan || info.gelaran}</span>}
-                        </div>
+                    {info?.picURL && (
+                        <img
+                            src={info.picURL}
+                            alt={staffTitle}
+                            style={{ width: '48px', height: '48px', borderRadius: '50%', objectFit: 'cover', border: '1px solid var(--primary)', flexShrink: 0 }}
+                            onError={(e) => { e.target.style.display = 'none'; }}
+                        />
                     )}
+                    <div style={{ minWidth: 0, flex: 1 }}>
+                        <div style={{ color: 'var(--primary)', fontWeight: 'bold', marginBottom: '4px' }}>
+                            STAFF ID: {staff?.staff_no}
+                        </div>
+                        {info && (
+                            <div style={{ display: 'flex', flexDirection: 'column', gap: '2px', color: '#aaa', fontSize: '0.72rem' }}>
+                                {(info.emailAddr || info.email || info.emel) && (
+                                    <span>Email: {info.emailAddr || info.email || info.emel}</span>
+                                )}
+                                {(info.officeName || info.deptName || info.fakulti || info.namaFakulti) && (
+                                    <span>Dept: {info.officeName || info.deptName || info.fakulti || info.namaFakulti}</span>
+                                )}
+                                {(info.designation || info.jawatan) && (
+                                    <span>Role: {info.designation || info.jawatan}</span>
+                                )}
+                            </div>
+                        )}
+                    </div>
                 </div>
 
                 {loading ? (

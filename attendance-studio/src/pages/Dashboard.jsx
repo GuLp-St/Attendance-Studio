@@ -82,6 +82,7 @@ export default function Dashboard() {
   const [loadingEvents, setLoadingEvents] = useState(false);
   const [selectedStaff, setSelectedStaff] = useState(null);
   const [showAcademics, setShowAcademics] = useState(false);
+  const [showProfile, setShowProfile] = useState(false);
 
   const openStaffModal = useCallback((staff_no, name) => {
       if (!staff_no) return;
@@ -143,6 +144,7 @@ export default function Dashboard() {
               setOrgPreview(null);
               setShowOrgSearch(false);
               setShowAcademics(false);
+              setShowProfile(false);
               setSelectedStaff(null);
           }
           // ToolsView deep navigation - handled internally by ToolsView, just ignore here
@@ -282,8 +284,9 @@ export default function Dashboard() {
       }
   }, [user.courses, selectedCourse]);
 
-  // E. Lazy Load Profile
+  // E. Lazy Load Profile + Auto-heal empty timetable from stale localStorage session
   const profileFetchFired = useRef(false);
+  const timetableHealed = useRef(false);
   useEffect(() => {
       if (user?.courses && user?.timetable && !user?.profile && !profileFetchFired.current) {
           profileFetchFired.current = true;
@@ -296,6 +299,19 @@ export default function Dashboard() {
           }).catch(() => {
               profileFetchFired.current = false;
           });
+      }
+      if (user?.courses?.length > 0 && (!user?.timetable || user.timetable.length === 0) && !timetableHealed.current) {
+          timetableHealed.current = true;
+          api.get(`/dashboard?matric=${encodeURIComponent(user.matric)}`).then(data => {
+              if (data && !data.error) {
+                  setUser(prev => {
+                      if (!prev) return null;
+                      const merged = { ...prev, ...data };
+                      localStorage.setItem('atd_user', JSON.stringify(merged));
+                      return merged;
+                  });
+              }
+          }).catch(() => {});
       }
   }, [user]);
 
@@ -615,6 +631,7 @@ export default function Dashboard() {
       <DashboardHeader 
           user={user} 
           onLogout={logout} 
+          onOpenProfile={() => openLevel3(setShowProfile, true)}
           onOpenAcademics={() => openLevel3(setShowAcademics, true)}
           onRestartTutorial={async () => {
             if (await confirm("Are you sure you want to restart the interactive tutorial?")) {
@@ -876,7 +893,53 @@ export default function Dashboard() {
           onSubmit={handleExemptSubmit} 
       />
 
-      {/* 9. MY ACADEMICS & QR LOGBOOK MODAL */}
+      {/* 9. STUDENT PROFILE MODAL */}
+      <Modal title="STUDENT PROFILE" isOpen={showProfile} onClose={closeCurrentLevel} maxWidth="420px">
+          <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '12px', padding: '6px 0' }}>
+              <div style={{ width: '96px', height: '96px', borderRadius: '50%', overflow: 'hidden', border: '2px solid var(--primary)', background: '#111' }}>
+                  <img
+                      src={`https://studentphotos.unimas.my/${user.matric}.jpg`}
+                      alt={user.name}
+                      style={{ width: '100%', height: '100%', objectFit: 'cover' }}
+                      onError={(e) => { e.target.style.display = 'none'; }}
+                  />
+              </div>
+              <div style={{ textAlign: 'center' }}>
+                  <div style={{ fontSize: '1rem', fontWeight: 'bold', color: '#fff' }}>{user.name}</div>
+                  <div style={{ fontSize: '0.82rem', color: 'var(--primary)', fontWeight: 'bold', marginTop: '2px' }}>{user.matric}</div>
+                  <div style={{ fontSize: '0.72rem', color: '#888', marginTop: '2px' }}>{user.matric}@siswa.unimas.my</div>
+              </div>
+
+              <div style={{ width: '100%', display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '8px', fontSize: '0.72rem' }}>
+                  {[
+                      ['FACULTY', user.profile?.fakulti || user.profile?.namaFakulti || user.faculty || '—'],
+                      ['PROGRAM', user.profile?.namaProgramBi || user.profile?.namaProgram || user.program || '—'],
+                      ['SEMESTER', user.profile?.kodSesiSem || user.courses?.[0]?.semester || '—'],
+                      ['STATUS', user.profile?.statusPelajarBi || user.profile?.statusPelajar || 'ACTIVE'],
+                      ['INTAKE', user.profile?.sesiPelan || '—'],
+                      ['COLLEGE', user.profile?.namaKolej || user.profile?.kodKolejgiat || '—'],
+                  ].map(([lbl, val]) => (
+                      <div key={lbl} style={{ padding: '8px 10px', border: '1px solid var(--grid-line)', borderRadius: '4px', background: 'rgba(255,255,255,0.02)' }}>
+                          <div style={{ fontSize: '0.58rem', color: '#777', marginBottom: '2px' }}>{lbl}</div>
+                          <div style={{ color: '#eee', fontWeight: 'bold', wordBreak: 'break-word' }}>{val}</div>
+                      </div>
+                  ))}
+              </div>
+
+              <button
+                  className="btn"
+                  style={{ width: '100%', borderColor: 'var(--primary)', color: 'var(--primary)', padding: '10px', fontWeight: 'bold', marginTop: '4px' }}
+                  onClick={() => {
+                      setShowProfile(false);
+                      setShowAcademics(true);
+                  }}
+              >
+                  OPEN ACADEMICS &amp; QR LOGBOOK
+              </button>
+          </div>
+      </Modal>
+
+      {/* 10. MY ACADEMICS & QR LOGBOOK MODAL */}
       <Modal title={`ACADEMICS • ${user.matric}`} isOpen={showAcademics} onClose={closeCurrentLevel} maxWidth="540px">
           <AcademicsView matric={user.matric} onStaffClick={openStaffModal} />
       </Modal>

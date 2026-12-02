@@ -2,20 +2,29 @@ import React, { useEffect, useState } from 'react';
 import Skeleton from './Skeleton';
 import { api } from '../services/api';
 
+const _academicsCache = new Map();
+
 export default function AcademicsView({ matric, initialData = null, onStaffClick }) {
-    const [data, setData] = useState(initialData);
-    const [loading, setLoading] = useState(!initialData);
+    const [data, setData] = useState(() => initialData || _academicsCache.get(String(matric)) || null);
+    const [loading, setLoading] = useState(!initialData && !_academicsCache.has(String(matric)));
     const [pwd, setPwd] = useState('');
     const [subTab, setSubTab] = useState('overview'); // overview | courses | carry | advisor | events
 
-    const loadAcademics = async (customPwd = '') => {
+    const loadAcademics = async (customPwd = '', force = false) => {
         if (!matric) return;
+        const key = String(matric);
+        if (!force && !customPwd && _academicsCache.has(key)) {
+            setData(_academicsCache.get(key));
+            setLoading(false);
+            return;
+        }
         setLoading(true);
         try {
             const q = customPwd
                 ? `/academics?matric=${encodeURIComponent(matric)}&password=${encodeURIComponent(customPwd)}`
                 : `/academics?matric=${encodeURIComponent(matric)}`;
             const res = await api.get(q);
+            if (res && !res.error) _academicsCache.set(key, res);
             setData(res);
         } catch (e) {
             setData({ error: e.message || 'Failed to load academic records' });
@@ -101,7 +110,7 @@ export default function AcademicsView({ matric, initialData = null, onStaffClick
             )}
 
             {/* Sub-tabs */}
-            <div style={{ display: 'flex', gap: '4px', overflowX: 'auto', borderBottom: '1px solid var(--grid-line)', paddingBottom: '6px' }}>
+            <div style={{ display: 'flex', gap: '4px', overflowX: 'auto', borderBottom: '1px solid var(--grid-line)', paddingBottom: '6px', alignItems: 'center' }}>
                 {tabs.map(t => (
                     <button
                         key={t.id}
@@ -119,6 +128,16 @@ export default function AcademicsView({ matric, initialData = null, onStaffClick
                         {t.label}
                     </button>
                 ))}
+                {!initialData && (
+                    <button
+                        className="btn"
+                        title="Refresh"
+                        onClick={() => loadAcademics('', true)}
+                        style={{ marginLeft: 'auto', padding: '4px 8px', fontSize: '0.62rem', borderColor: 'rgba(0,243,255,0.3)', color: 'var(--primary)' }}
+                    >
+                        ↻
+                    </button>
+                )}
             </div>
 
             {/* OVERVIEW: GPA TREND + FINANCE */}

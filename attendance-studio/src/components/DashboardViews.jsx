@@ -51,10 +51,14 @@ export const getStats = (sessions) => {
 // COMPONENTS
 // ============================================================================
 
-export const DashboardHeader = memo(function DashboardHeader({ user, onLogout, onRestartTutorial, onOpenAcademics }) {
+export const DashboardHeader = memo(function DashboardHeader({ user, onLogout, onRestartTutorial, onOpenAcademics, onOpenProfile }) {
     return (
         <div className="nav-header" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-            <div style={{ display: 'flex', alignItems: 'center', gap: '15px', minWidth: 0 }}>
+            <div
+                onClick={onOpenProfile}
+                title="View Profile"
+                style={{ display: 'flex', alignItems: 'center', gap: '15px', minWidth: 0, cursor: onOpenProfile ? 'pointer' : 'default' }}
+            >
                 {/* Profile Picture */}
                 <div style={{ width: '50px', height: '50px', borderRadius: '50%', overflow: 'hidden', border: '2px solid var(--primary)', background: '#111', flexShrink: 0 }}>
                     <img 

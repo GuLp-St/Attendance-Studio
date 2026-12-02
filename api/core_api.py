@@ -186,7 +186,11 @@ def get_staff_info(staff_no, s):
     try:
         r = s.get(f"https://qr.unimas.my/atdcloud/api/info/staff/no/{staff_no}", timeout=6)
         if r.status_code == 200:
-            return r.json()
+            js = r.json()
+            if isinstance(js, list):
+                return js[0] if js else None
+            if isinstance(js, dict):
+                return js
     except Exception:
         pass
     return None
@@ -536,17 +540,26 @@ def delete_activity_log(log_id, s):
 #  STUDENTPORTALCLOUD APIS
 # ==========================================
 
-def spc_fetch(endpoint, matric, password, method="GET"):
+def make_spc_session(matric, password):
+    """Creates a pooled session for samarahan.unimas.my so parallel calls reuse TLS connections."""
+    s = requests.Session()
+    adapter = HTTPAdapter(pool_connections=16, pool_maxsize=16)
+    s.mount("https://", adapter)
+    s.mount("http://", adapter)
+    encoded = base64.b64encode(f"{matric}:{password}".encode()).decode()
+    s.headers.update({
+        "Authorization": f"Basic {encoded}",
+        "Content-Type": "application/json",
+        "User-Agent": "Mozilla/5.0",
+    })
+    return s
+
+
+def spc_fetch(endpoint, matric, password, method="GET", session=None, timeout=15):
     try:
-        s = requests.Session()
-        encoded = base64.b64encode(f"{matric}:{password}".encode()).decode()
-        s.headers.update({
-            "Authorization": f"Basic {encoded}",
-            "Content-Type": "application/json",
-            "User-Agent": "Mozilla/5.0",
-        })
+        s = session or make_spc_session(matric, password)
         url = f"https://samarahan.unimas.my/studentportalcloud/{endpoint}"
-        r = s.request(method, url, timeout=10)
+        r = s.request(method, url, timeout=timeout)
         if r.status_code == 200:
             return r.json()
     except Exception:

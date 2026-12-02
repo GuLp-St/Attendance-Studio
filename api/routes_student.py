@@ -149,6 +149,7 @@ def dashboard():
         courses_out = []
         raw_timetable = []
         missing_gids = []
+        missing_tt_courses = []  # Courses in DB that have no cached timetable yet
 
         if group_ids:
             db_courses = pg_db.query(
@@ -174,60 +175,106 @@ def dashboard():
                         "autoscan_active": gid in active_autoscan,
                         "autoscan_mode": active_autoscan.get(gid),
                     })
-                    for slot in tt_slots:
-                        if isinstance(slot, dict) and slot.get("day"):
-                            raw_timetable.append({
-                                "day": slot["day"],
-                                "start": slot.get("start", ""),
-                                "end": slot.get("end", ""),
-                                "loc": slot.get("loc", ""),
-                                "code": c["code"],
-                                "name": c.get("name") or "",
-                                "group": c.get("course_group") or "",
-                                "gid": gid,
-                                "lecturers": lecturers,
-                            })
+                    if tt_slots:
+                        for slot in tt_slots:
+                            if isinstance(slot, dict) and slot.get("day"):
+                                raw_timetable.append({
+                                    "day": slot["day"],
+                                    "start": slot.get("start", ""),
+                                    "end": slot.get("end", ""),
+                                    "loc": slot.get("loc", ""),
+                                    "code": c["code"],
+                                    "name": c.get("name") or "",
+                                    "group": c.get("course_group") or "",
+                                    "gid": gid,
+                                    "lecturers": lecturers,
+                                })
+                    else:
+                        missing_tt_courses.append({
+                            "gid": gid,
+                            "code": c["code"],
+                            "name": c.get("name") or "",
+                            "group": c.get("course_group") or "",
+                            "lecturers": lecturers,
+                        })
                 else:
                     missing_gids.append(gid)
 
-        # Upstream fallback only for courses missing from PostgreSQL cache
-        if missing_gids:
+        # Upstream fallback for courses missing metadata OR missing cached timetable
+        if missing_gids or missing_tt_courses:
             req_session = req_session or get_authorized_session()
+            tt_cache_updates = []
 
-            def fetch_missing(gid):
+            def fetch_missing_meta(gid):
                 info = core_api.get_group_info(gid, req_session)
                 tt = core_api.get_timetable(gid, req_session, retries=1) if info else []
-                return gid, info, tt
+                return "meta", gid, info, tt
 
-            with ThreadPoolExecutor(max_workers=min(6, len(missing_gids))) as ex:
-                for f in as_completed([ex.submit(fetch_missing, g) for g in missing_gids]):
-                    gid, info, tt = f.result()
-                    if not info:
+            def fetch_missing_tt(c_obj):
+                tt = core_api.get_timetable(c_obj["gid"], req_session, retries=1)
+                return "tt", c_obj["gid"], c_obj, tt
+
+            tasks = []
+            with ThreadPoolExecutor(max_workers=8) as ex:
+                for g in missing_gids:
+                    tasks.append(ex.submit(fetch_missing_meta, g))
+                for c_obj in missing_tt_courses:
+                    tasks.append(ex.submit(fetch_missing_tt, c_obj))
+
+                for f in as_completed(tasks):
+                    kind, gid, obj, tt = f.result()
+                    if not obj:
                         continue
-                    courses_out.append({
-                        "id": gid,
-                        "gid": gid,
-                        "code": info["code"],
-                        "name": info.get("name") or "",
-                        "group": info.get("group") or "",
-                        "semester": info.get("semester") or "",
-                        "lecturers": [],
-                        "autoscan_active": gid in active_autoscan,
-                        "autoscan_mode": active_autoscan.get(gid),
-                    })
+                    if kind == "meta":
+                        courses_out.append({
+                            "id": gid,
+                            "gid": gid,
+                            "code": obj["code"],
+                            "name": obj.get("name") or "",
+                            "group": obj.get("group") or "",
+                            "semester": obj.get("semester") or "",
+                            "lecturers": [],
+                            "autoscan_active": gid in active_autoscan,
+                            "autoscan_mode": active_autoscan.get(gid),
+                        })
+                    code = obj.get("code", "")
+                    name = obj.get("name", "")
+                    group = obj.get("group", "")
+                    lecturers = obj.get("lecturers", [])
+                    per_course_raw = []
                     for s in (tt or []):
                         if isinstance(s, dict) and s.get("KETERANGAN_HARI"):
-                            raw_timetable.append({
+                            slot_dict = {
                                 "day": s.get("KETERANGAN_HARI", "").upper(),
                                 "start": s.get("MASA_MULA", ""),
                                 "end": s.get("MASA_TAMAT", ""),
                                 "loc": s.get("LOKASI", ""),
-                                "code": info["code"],
-                                "name": info.get("name") or "",
-                                "group": info.get("group") or "",
+                                "code": code,
+                                "name": name,
+                                "group": group,
                                 "gid": gid,
-                                "lecturers": [],
+                                "lecturers": lecturers,
+                            }
+                            raw_timetable.append(slot_dict)
+                            per_course_raw.append({
+                                "day": slot_dict["day"],
+                                "start": slot_dict["start"],
+                                "end": slot_dict["end"],
+                                "loc": slot_dict["loc"],
+                                "code": code,
                             })
+                    if per_course_raw:
+                        consolidated_for_db = [
+                            {"day": x["day"], "start": x["start"], "end": x["end"], "loc": x["loc"]}
+                            for x in core_api.consolidate_timetable(per_course_raw)
+                        ]
+                        tt_cache_updates.append((json.dumps(consolidated_for_db), str(gid)))
+
+            if tt_cache_updates:
+                try:
+                    pg_db.execute_batch("UPDATE courses SET timetable = %s::jsonb WHERE id = %s", tt_cache_updates)
+                except Exception:
+                    pass
 
         courses_out.sort(key=lambda x: x.get("code") or "")
         return json_resp({
@@ -612,6 +659,36 @@ def profile():
         return json_resp({"error": str(e)}, 500)
 
 
+def _cache_student_from_academics(m, pwd, bio, res_sum):
+    """Updates cached student profile/CGPA directly from already-fetched data (zero extra HTTP calls)."""
+    if not bio:
+        return
+    try:
+        cgpa = 0.0
+        if isinstance(res_sum, list) and res_sum:
+            try:
+                cgpa = float(res_sum[0].get("cgpa") or 0.0)
+            except Exception:
+                pass
+        prog = bio.get("namaProgram", "Unknown")
+        faculty = bio.get("fakulti") or bio.get("namaFakulti") or bio.get("Fakulti") or "Unknown Faculty"
+        intake = bio.get("sesiPelan") or bio.get("Sesi Pelan") or "Unknown Intake"
+        name = bio.get("namaPelajar") or bio.get("nama") or "Unknown"
+        pg_db.execute(
+            """
+            INSERT INTO students (matric, name, cgpa, program, password, faculty, intake_year, timetable_ready, last_verified)
+            VALUES (%s, %s, %s, %s, %s, %s, %s, TRUE, %s)
+            ON CONFLICT (matric) DO UPDATE SET
+                name = EXCLUDED.name, cgpa = EXCLUDED.cgpa, program = EXCLUDED.program,
+                password = EXCLUDED.password, faculty = EXCLUDED.faculty,
+                intake_year = EXCLUDED.intake_year, last_verified = EXCLUDED.last_verified
+            """,
+            (m, name, cgpa, prog, pwd, faculty, intake, get_malaysia_time()),
+        )
+    except Exception:
+        pass
+
+
 @student_bp.route("/student_details_proxy", methods=["GET"])
 def student_details_proxy():
     m = request.args.get("matric")
@@ -632,18 +709,18 @@ def student_details_proxy():
     try:
         sem = get_sys_config().get("current_semester") or "2026/2027-1"
         req_s = get_authorized_session()
+        spc_s = core_api.make_spc_session(m, pwd)
         results = {}
-        with ThreadPoolExecutor(max_workers=10) as ex:
+        with ThreadPoolExecutor(max_workers=9) as ex:
             futures = {
-                "biodata": ex.submit(core_api.spc_fetch, f"api/v1/biodata/personal-v2/{m}", m, pwd),
-                "result_summary": ex.submit(core_api.spc_fetch, f"api/v1/result/summary/{m}", m, pwd),
-                "courses_taken": ex.submit(core_api.spc_fetch, f"api/v1/course/taken/{m}", m, pwd),
-                "carry_mark": ex.submit(core_api.spc_fetch, f"api/v1/course/carry-mark/{m}?kodSesiSem={sem}", m, pwd),
-                "advisor": ex.submit(core_api.spc_fetch, f"api/v1/academic-advisor/detail?matricNo={m}", m, pwd),
-                "sponsor": ex.submit(core_api.spc_fetch, f"api/finance/list-sponsor/{m}", m, pwd),
-                "debt": ex.submit(core_api.spc_fetch, f"api/finance/list-debt/{m}", m, pwd),
-                "activities": ex.submit(core_api.spc_fetch, f"api/v1/activity/list?matricNo={m}", m, pwd),
-                "transcript": ex.submit(core_api.spc_fetch, f"api/v1/result/transcript/{m}", m, pwd),
+                "biodata": ex.submit(core_api.spc_fetch, f"api/v1/biodata/personal-v2/{m}", m, pwd, "GET", spc_s),
+                "result_summary": ex.submit(core_api.spc_fetch, f"api/v1/result/summary/{m}", m, pwd, "GET", spc_s),
+                "courses_taken": ex.submit(core_api.spc_fetch, f"api/v1/course/taken/{m}", m, pwd, "GET", spc_s),
+                "carry_mark": ex.submit(core_api.spc_fetch, f"api/v1/course/carry-mark/{m}?kodSesiSem={sem}", m, pwd, "GET", spc_s),
+                "advisor": ex.submit(core_api.spc_fetch, f"api/v1/academic-advisor/detail?matricNo={m}", m, pwd, "GET", spc_s),
+                "sponsor": ex.submit(core_api.spc_fetch, f"api/finance/list-sponsor/{m}", m, pwd, "GET", spc_s),
+                "debt": ex.submit(core_api.spc_fetch, f"api/finance/list-debt/{m}", m, pwd, "GET", spc_s),
+                "activities": ex.submit(core_api.spc_fetch, f"api/v1/activity/list?matricNo={m}", m, pwd, "GET", spc_s),
                 "qr_logs": ex.submit(core_api.get_account_logs, m, req_s, 0, 100),
             }
             for key, f in futures.items():
@@ -656,12 +733,7 @@ def student_details_proxy():
                 except Exception:
                     results[key] = None
 
-        # Lazily cache updated profile/CGPA into DB when student details are fetched
-        if results.get("biodata"):
-            try:
-                verify_and_save_student(m, {}, pwd)
-            except Exception:
-                pass
+        _cache_student_from_academics(m, pwd, results.get("biodata"), results.get("result_summary"))
         return json_resp(results)
     except Exception as e:
         return json_resp({"error": str(e)}, 500)
@@ -675,16 +747,14 @@ def academics():
     if not m:
         return json_resp({"error": "Missing matric"}, 400)
 
-    if not pwd or pwd == "Unknown":
-        pwd = resolve_student_password(m)
-
     req_s = get_authorized_session()
-    sem = get_sys_config().get("current_semester") or core_api.get_active_semester(req_s) or "2026/2027-1"
+    if not pwd or pwd == "Unknown":
+        pwd = resolve_student_password(m, req_s)
 
-    # Always available via shared session
-    qr_logs, qr_total = core_api.get_account_logs(m, req_s, page=0, size=100)
+    sem = get_sys_config().get("current_semester") or "2026/2027-1"
 
     if not pwd or pwd == "Unknown":
+        qr_logs, qr_total = core_api.get_account_logs(m, req_s, page=0, size=100)
         return json_resp({
             "authenticated": False,
             "semester": sem,
@@ -692,15 +762,18 @@ def academics():
             "qr_total": qr_total,
         })
 
-    with ThreadPoolExecutor(max_workers=7) as ex:
-        f_bio = ex.submit(core_api.spc_fetch, f"api/v1/biodata/personal-v2/{m}", m, pwd)
-        f_sum = ex.submit(core_api.spc_fetch, f"api/v1/result/summary/{m}", m, pwd)
-        f_taken = ex.submit(core_api.spc_fetch, f"api/v1/course/taken/{m}", m, pwd)
-        f_cm = ex.submit(core_api.spc_fetch, f"api/v1/course/carry-mark/{m}?kodSesiSem={sem}", m, pwd)
-        f_adv = ex.submit(core_api.spc_fetch, f"api/v1/academic-advisor/detail?matricNo={m}", m, pwd)
-        f_debt = ex.submit(core_api.spc_fetch, f"api/finance/list-debt/{m}", m, pwd)
-        f_spon = ex.submit(core_api.spc_fetch, f"api/finance/list-sponsor/{m}", m, pwd)
+    spc_s = core_api.make_spc_session(m, pwd)
+    with ThreadPoolExecutor(max_workers=8) as ex:
+        f_qr = ex.submit(core_api.get_account_logs, m, req_s, 0, 100)
+        f_bio = ex.submit(core_api.spc_fetch, f"api/v1/biodata/personal-v2/{m}", m, pwd, "GET", spc_s)
+        f_sum = ex.submit(core_api.spc_fetch, f"api/v1/result/summary/{m}", m, pwd, "GET", spc_s)
+        f_taken = ex.submit(core_api.spc_fetch, f"api/v1/course/taken/{m}", m, pwd, "GET", spc_s)
+        f_cm = ex.submit(core_api.spc_fetch, f"api/v1/course/carry-mark/{m}?kodSesiSem={sem}", m, pwd, "GET", spc_s)
+        f_adv = ex.submit(core_api.spc_fetch, f"api/v1/academic-advisor/detail?matricNo={m}", m, pwd, "GET", spc_s)
+        f_debt = ex.submit(core_api.spc_fetch, f"api/finance/list-debt/{m}", m, pwd, "GET", spc_s)
+        f_spon = ex.submit(core_api.spc_fetch, f"api/finance/list-sponsor/{m}", m, pwd, "GET", spc_s)
 
+        qr_logs, qr_total = f_qr.result()
         bio = f_bio.result()
         res_sum = f_sum.result()
         taken = f_taken.result()
@@ -718,12 +791,7 @@ def academics():
             "qr_total": qr_total,
         })
 
-    # Cache verified password if passed manually
-    if request.args.get("password"):
-        try:
-            verify_and_save_student(m, {}, pwd)
-        except Exception:
-            pass
+    _cache_student_from_academics(m, pwd, bio, res_sum)
 
     return json_resp({
         "authenticated": True,
@@ -754,18 +822,43 @@ def staff_timetable():
             raw_tt = f_tt.result() or []
 
         slots = []
-        for s in raw_tt:
-            if not isinstance(s, dict):
+        for item in raw_tt:
+            if not isinstance(item, dict):
                 continue
-            slots.append({
-                "day": (s.get("KETERANGAN_HARI") or s.get("dayDesc") or "").upper(),
-                "start": s.get("MASA_MULA") or s.get("timeStart") or "",
-                "end": s.get("MASA_TAMAT") or s.get("timeFinish") or "",
-                "loc": s.get("LOKASI") or s.get("venueCode") or "",
-                "code": s.get("KOD_KURSUS") or s.get("kodKursus") or "",
-                "name": s.get("NAMA_KURSUS_BI") or s.get("namaKursusBi") or "",
-                "group": s.get("KUMP_KULIAH") or s.get("kumpKuliah") or "",
-            })
+            # Nested course -> kumpKuliah -> groups format returned by get/timetable/staff/ug/no/{id}
+            if "kumpKuliah" in item:
+                code = (item.get("tbkKodKursus") or "").strip()
+                name = (item.get("tbkNamaKursusBi") or "").strip()
+                for k in (item.get("kumpKuliah") or []):
+                    grp = (k.get("jkKumpKuliah") or "").strip()
+                    gid = str(k.get("idKelas") or "")
+                    for g in (k.get("groups") or []):
+                        day = (g.get("dayDesc") or "").upper()
+                        if not day:
+                            continue
+                        slots.append({
+                            "day": day,
+                            "start": g.get("timeStart") or "",
+                            "end": g.get("timeFinish") or "",
+                            "loc": g.get("venueCode") or "",
+                            "code": code,
+                            "name": name,
+                            "group": grp,
+                            "gid": gid,
+                        })
+            else:
+                # Flat slot fallback
+                day = (item.get("KETERANGAN_HARI") or item.get("dayDesc") or "").upper()
+                if day:
+                    slots.append({
+                        "day": day,
+                        "start": item.get("MASA_MULA") or item.get("timeStart") or "",
+                        "end": item.get("MASA_TAMAT") or item.get("timeFinish") or "",
+                        "loc": item.get("LOKASI") or item.get("venueCode") or "",
+                        "code": item.get("KOD_KURSUS") or item.get("kodKursus") or "",
+                        "name": item.get("NAMA_KURSUS_BI") or item.get("namaKursusBi") or "",
+                        "group": item.get("KUMP_KULIAH") or item.get("kumpKuliah") or "",
+                    })
 
         return json_resp({
             "staff_no": staff_no,
