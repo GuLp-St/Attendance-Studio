@@ -178,6 +178,7 @@ export default function AcademicsView({ matric, initialData = null, portalLoadin
                         className="btn"
                         onClick={() => setSubTab(t.id)}
                         style={{
+                            flexShrink: 0,
                             padding: '5px 8px',
                             fontSize: '0.62rem',
                             whiteSpace: 'nowrap',
@@ -194,7 +195,7 @@ export default function AcademicsView({ matric, initialData = null, portalLoadin
                         className="btn"
                         title="Refresh"
                         onClick={() => loadAcademics('', true)}
-                        style={{ marginLeft: 'auto', padding: '4px 8px', fontSize: '0.62rem', borderColor: 'rgba(0,243,255,0.3)', color: 'var(--primary)' }}
+                        style={{ flexShrink: 0, marginLeft: 'auto', padding: '4px 8px', fontSize: '0.62rem', borderColor: 'rgba(0,243,255,0.3)', color: 'var(--primary)' }}
                     >
                         ↻
                     </button>
@@ -223,7 +224,7 @@ export default function AcademicsView({ matric, initialData = null, portalLoadin
                         </div>
                     )}
                     {!latestSum && data.biodata && (
-                        <div style={{ padding: '10px', border: '1px solid var(--grid-line)', borderRadius: '4px', background: 'rgba(255,255,255,0.02)', fontSize: '0.7rem', display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '6px' }}>
+                        <div style={{ padding: '10px', border: '1px solid var(--grid-line)', borderRadius: '4px', background: 'rgba(255,255,255,0.02)', fontSize: '0.7rem', display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(130px, 1fr))', gap: '6px' }}>
                             <div><span style={{ color: '#777' }}>PROGRAM:</span> <strong style={{ color: '#eee' }}>{data.biodata.namaProgramBi || data.biodata.namaProgram || '—'}</strong></div>
                             <div><span style={{ color: '#777' }}>FACULTY:</span> <strong style={{ color: '#eee' }}>{data.biodata.namaSingkatanFakultiBi || data.biodata.namaFakultiBi || '—'}</strong></div>
                             <div><span style={{ color: '#777' }}>STUDY PLAN:</span> <strong style={{ color: '#eee' }}>{data.biodata.pelanPembelajaran || '—'}</strong></div>
@@ -232,11 +233,11 @@ export default function AcademicsView({ matric, initialData = null, portalLoadin
                     )}
                     {data.famspay && (
                         <div style={{ padding: '10px', border: '1px solid var(--grid-line)', borderRadius: '4px', background: 'rgba(0,255,0,0.02)', fontSize: '0.7rem' }}>
-                            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '6px' }}>
+                            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '6px', gap: '6px', flexWrap: 'wrap' }}>
                                 <span style={{ fontSize: '0.64rem', color: '#0f0', fontWeight: 'bold' }}>FAMSPAY FEES &amp; FINES (PUBLIC)</span>
                                 <a href={data.famspay.url} target="_blank" rel="noreferrer" style={{ fontSize: '0.6rem', color: 'var(--primary)' }}>OPEN PORTAL ↗</a>
                             </div>
-                            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: '6px' }}>
+                            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(85px, 1fr))', gap: '6px' }}>
                                 {[
                                     ['TUITION', data.famspay.tuition_text, data.famspay.tuition_clear],
                                     ['SECURITY', data.famspay.security_text, data.famspay.security_clear],

@@ -667,31 +667,31 @@ export default function Dashboard() {
           }}
       />
 
-      <div style={{ display: 'flex', gap: '4px', marginTop: '20px', marginBottom: '15px' }}>
+      <div style={{ display: 'flex', gap: '4px', marginTop: '10px', marginBottom: '10px' }}>
         <button 
             className="btn" 
-            style={activeTab === 'modules' ? { flex: 1, fontSize: 'clamp(0.55rem, 2vw, 0.75rem)', padding: '8px 2px', whiteSpace: 'nowrap', borderColor: 'var(--primary)', color: 'var(--primary)', background: 'rgba(0,243,255,0.1)' } : { flex: 1, fontSize: 'clamp(0.55rem, 2vw, 0.75rem)', padding: '8px 2px', whiteSpace: 'nowrap' }} 
+            style={activeTab === 'modules' ? { flex: 1, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', fontSize: 'clamp(0.52rem, 2.3vw, 0.74rem)', padding: '7px 2px', whiteSpace: 'nowrap', borderColor: 'var(--primary)', color: 'var(--primary)', background: 'rgba(0,243,255,0.1)' } : { flex: 1, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', fontSize: 'clamp(0.52rem, 2.3vw, 0.74rem)', padding: '7px 2px', whiteSpace: 'nowrap' }} 
             onClick={() => setActiveTab('modules')}
         >
             CLASSES
         </button>
         <button 
             className="btn" 
-            style={activeTab === 'org' ? { flex: 1, fontSize: 'clamp(0.55rem, 2vw, 0.75rem)', padding: '8px 2px', whiteSpace: 'nowrap', borderColor: 'var(--accent)', color: 'var(--accent)', background: 'rgba(255,158,0,0.1)' } : { flex: 1, fontSize: 'clamp(0.55rem, 2vw, 0.75rem)', padding: '8px 2px', whiteSpace: 'nowrap' }} 
+            style={activeTab === 'org' ? { flex: 1, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', fontSize: 'clamp(0.52rem, 2.3vw, 0.74rem)', padding: '7px 2px', whiteSpace: 'nowrap', borderColor: 'var(--accent)', color: 'var(--accent)', background: 'rgba(255,158,0,0.1)' } : { flex: 1, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', fontSize: 'clamp(0.52rem, 2.3vw, 0.74rem)', padding: '7px 2px', whiteSpace: 'nowrap' }} 
             onClick={() => setActiveTab('org')}
         >
             ACTIVITIES
         </button>
         <button 
             className="btn" 
-            style={activeTab === 'tools' ? { flex: 1, fontSize: 'clamp(0.55rem, 2vw, 0.75rem)', padding: '8px 2px', whiteSpace: 'nowrap', borderColor: '#0f0', color: '#0f0', background: 'rgba(0,255,0,0.1)' } : { flex: 1, fontSize: 'clamp(0.55rem, 2vw, 0.75rem)', padding: '8px 2px', whiteSpace: 'nowrap' }} 
+            style={activeTab === 'tools' ? { flex: 1, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', fontSize: 'clamp(0.52rem, 2.3vw, 0.74rem)', padding: '7px 2px', whiteSpace: 'nowrap', borderColor: '#0f0', color: '#0f0', background: 'rgba(0,255,0,0.1)' } : { flex: 1, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', fontSize: 'clamp(0.52rem, 2.3vw, 0.74rem)', padding: '7px 2px', whiteSpace: 'nowrap' }} 
             onClick={() => setActiveTab('tools')}
         >
             COURSEHUB
         </button>
         <button 
             className="btn" 
-            style={activeTab === 'scheduler' ? { flex: 1, position: 'relative', fontSize: 'clamp(0.55rem, 2vw, 0.75rem)', padding: '8px 2px', whiteSpace: 'nowrap', borderColor: '#f0f', color: '#f0f', background: 'rgba(255,0,255,0.1)' } : { flex: 1, position: 'relative', fontSize: 'clamp(0.55rem, 2vw, 0.75rem)', padding: '8px 2px', whiteSpace: 'nowrap' }} 
+            style={activeTab === 'scheduler' ? { flex: 1, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', position: 'relative', fontSize: 'clamp(0.52rem, 2.3vw, 0.74rem)', padding: '7px 2px', whiteSpace: 'nowrap', borderColor: '#f0f', color: '#f0f', background: 'rgba(255,0,255,0.1)' } : { flex: 1, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', position: 'relative', fontSize: 'clamp(0.52rem, 2.3vw, 0.74rem)', padding: '7px 2px', whiteSpace: 'nowrap' }} 
             onClick={() => setActiveTab('scheduler')}
         >
             SCHEDULER
@@ -709,7 +709,7 @@ export default function Dashboard() {
         </button>
         <button 
             className="btn" 
-            style={activeTab === 'directory' ? { flex: 1, fontSize: 'clamp(0.55rem, 2vw, 0.75rem)', padding: '8px 2px', whiteSpace: 'nowrap', borderColor: '#ff6', color: '#ff6', background: 'rgba(255,255,0,0.05)' } : { flex: 1, fontSize: 'clamp(0.55rem, 2vw, 0.75rem)', padding: '8px 2px', whiteSpace: 'nowrap' }} 
+            style={activeTab === 'directory' ? { flex: 1, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', fontSize: 'clamp(0.52rem, 2.3vw, 0.74rem)', padding: '7px 2px', whiteSpace: 'nowrap', borderColor: '#ff6', color: '#ff6', background: 'rgba(255,255,0,0.05)' } : { flex: 1, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', fontSize: 'clamp(0.52rem, 2.3vw, 0.74rem)', padding: '7px 2px', whiteSpace: 'nowrap' }} 
             onClick={() => setActiveTab('directory')}
         >
             DIRECTORY
@@ -1017,7 +1017,7 @@ export default function Dashboard() {
                           </div>
                       </div>
 
-                      <div style={{ width: '100%', display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: '7px', fontSize: '0.72rem', maxHeight: '46vh', overflowY: 'auto' }}>
+                      <div style={{ width: '100%', display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(140px, 1fr))', gap: '7px', fontSize: '0.72rem', maxHeight: '46vh', overflowY: 'auto' }}>
                           {profileFields.map(([lbl, val]) => (
                               <div key={lbl} style={{ padding: '7px 9px', border: '1px solid var(--grid-line)', borderRadius: '4px', background: 'rgba(255,255,255,0.02)' }}>
                                   <div style={{ fontSize: '0.56rem', color: '#777', marginBottom: '2px', letterSpacing: '0.5px' }}>{lbl}</div>

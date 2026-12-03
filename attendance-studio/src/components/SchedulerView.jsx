@@ -370,8 +370,8 @@ export default function SchedulerView({
                     marginBottom: '6px'
                 }}
             >
-                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px' }}>
-                    <div style={{ minWidth: 0, flex: 1 }}>
+                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px', flexWrap: 'wrap' }}>
+                    <div style={{ minWidth: '140px', flex: '1 1 160px' }}>
                         <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
                             <span style={{
                                 width: '6px', height: '6px', borderRadius: '50%',
@@ -382,13 +382,13 @@ export default function SchedulerView({
                             </span>
                         </div>
                         {subtitle && (
-                            <div style={{ fontSize: '0.66rem', color: '#777', marginLeft: '12px', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                            <div style={{ fontSize: '0.64rem', color: '#777', marginLeft: '12px', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
                                 {subtitle}
                             </div>
                         )}
                     </div>
 
-                    <div style={{ display: 'flex', alignItems: 'center', gap: '5px', flexShrink: 0 }}>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '5px', flexShrink: 0, marginLeft: 'auto' }}>
                         <button
                             className="btn"
                             title="Customize strategy for this target"
@@ -565,10 +565,10 @@ export default function SchedulerView({
 
                     {/* Strategy & Batch Controls */}
                     <div style={{ padding: '12px', border: '1px solid var(--grid-line)', borderRadius: '6px', background: 'rgba(255,255,255,0.02)' }}>
-                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '8px' }}>
+                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '8px', gap: '6px', flexWrap: 'wrap' }}>
                             <span style={{ fontSize: '0.72rem', fontWeight: 'bold', color: 'var(--primary)', letterSpacing: '1px' }}>DEFAULT STRATEGY</span>
-                            <button className="btn" onClick={goToTools} style={{ padding: '3px 8px', fontSize: '0.6rem', borderColor: '#0f0', color: '#0f0' }}>
-                                + AUTO-REGISTER (COURSEHUB)
+                            <button className="btn" onClick={goToTools} style={{ padding: '3px 8px', fontSize: '0.58rem', borderColor: '#0f0', color: '#0f0', whiteSpace: 'nowrap' }}>
+                                + AUTO-REG (COURSEHUB)
                             </button>
                         </div>
 

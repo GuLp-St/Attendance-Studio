@@ -602,7 +602,7 @@ export default function DirectoryView({ user, onOpenStaff }) {
                 <div style={{ display: 'flex', gap: '4px', marginBottom: '8px' }}>
                     {[
                         { id: 'students', label: `STUDENTS (${fullCache.length || '...'})`, color: 'var(--primary)' },
-                        { id: 'archive',  label: `OLDER / ALUMNI${archiveLoaded ? ` (${archiveCache.length})` : ''}`, color: 'var(--accent)' },
+                        { id: 'archive',  label: `ALUMNI${archiveLoaded ? ` (${archiveCache.length})` : ''}`, color: 'var(--accent)' },
                         { id: 'staff',    label: `STAFF${staffLoaded ? ` (${staffCache.length})` : ''}`, color: '#0f0' },
                     ].map(m => {
                         const active = dirMode === m.id;
@@ -613,8 +613,11 @@ export default function DirectoryView({ user, onOpenStaff }) {
                                 onClick={() => switchMode(m.id)}
                                 style={{
                                     flex: 1,
+                                    minWidth: 0,
+                                    overflow: 'hidden',
+                                    textOverflow: 'ellipsis',
                                     padding: '7px 4px',
-                                    fontSize: '0.62rem',
+                                    fontSize: 'clamp(0.54rem, 2.3vw, 0.66rem)',
                                     fontWeight: active ? 'bold' : 'normal',
                                     borderColor: active ? m.color : 'var(--grid-line)',
                                     color: active ? m.color : '#888',
@@ -662,37 +665,40 @@ export default function DirectoryView({ user, onOpenStaff }) {
                 )}
 
                 {dirMode === 'staff' ? (
-                    <div style={{ display: 'flex', gap: '4px', flexWrap: 'nowrap', marginBottom: '6px', alignItems: 'center' }}>
-                        {[
-                            { id: 'all', label: 'ALL STAFF' },
-                            { id: 'academic', label: 'ACADEMIC' },
-                            { id: 'admin', label: 'ADMIN / SUPPORT' },
-                        ].map(r => (
-                            <button
-                                key={r.id}
-                                className="btn"
-                                onClick={() => { setStaffRoleFilter(r.id); setPage(1); }}
-                                style={{
-                                    flex: '0 0 auto',
-                                    padding: '5px 8px',
-                                    fontSize: '0.58rem',
-                                    borderColor: staffRoleFilter === r.id ? '#0f0' : 'var(--grid-line)',
-                                    color: staffRoleFilter === r.id ? '#0f0' : '#888'
-                                }}
-                            >
-                                {r.label}
-                            </button>
-                        ))}
+                    <div style={{ display: 'flex', gap: '5px', flexWrap: 'wrap', marginBottom: '6px', alignItems: 'center' }}>
+                        <div style={{ display: 'flex', gap: '4px', width: '100%' }}>
+                            {[
+                                { id: 'all', label: 'ALL STAFF' },
+                                { id: 'academic', label: 'ACADEMIC' },
+                                { id: 'admin', label: 'ADMIN' },
+                            ].map(r => (
+                                <button
+                                    key={r.id}
+                                    className="btn"
+                                    onClick={() => { setStaffRoleFilter(r.id); setPage(1); }}
+                                    style={{
+                                        flex: 1,
+                                        padding: '5px 6px',
+                                        fontSize: '0.58rem',
+                                        borderColor: staffRoleFilter === r.id ? '#0f0' : 'var(--grid-line)',
+                                        color: staffRoleFilter === r.id ? '#0f0' : '#888',
+                                        whiteSpace: 'nowrap'
+                                    }}
+                                >
+                                    {r.label}
+                                </button>
+                            ))}
+                        </div>
                         <select
                             value={staffDept}
                             onChange={e => { setStaffDept(e.target.value); setPage(1); }}
-                            style={{ ...sel, height: '28px', flex: 1, minWidth: 0, fontSize: '0.58rem', padding: '0 4px' }}
+                            style={{ ...sel, height: '28px', flex: 1, minWidth: 0, fontSize: '0.6rem', padding: '0 4px' }}
                         >
                             <option value="">All Faculties / Units</option>
                             {staffDepts.map(d => <option key={d} value={d}>{d}</option>)}
                         </select>
                         <select value={limit} onChange={e => { setLimit(Number(e.target.value)); setPage(1); }}
-                            style={{ ...sel, height: '28px', flex: '0 0 auto', fontSize: '0.58rem', padding: '0 2px' }}>
+                            style={{ ...sel, height: '28px', flex: '0 0 auto', fontSize: '0.58rem', padding: '0 4px' }}>
                             {[10, 25, 50, 100].map(v => <option key={v} value={v}>{v}r</option>)}
                         </select>
                     </div>
@@ -793,21 +799,20 @@ export default function DirectoryView({ user, onOpenStaff }) {
                                         <div style={{ fontSize: '0.82rem', fontWeight: 'bold', color: '#fff', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
                                             {fullTitle}
                                         </div>
-                                        <div style={{ fontSize: '0.65rem', color: '#0f0', marginTop: '1px' }}>
+                                        <div style={{ fontSize: '0.64rem', color: '#0f0', marginTop: '1px', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
                                             ID: {s.id} {s.role ? `• ${s.role}` : ''}
                                         </div>
-                                        <div style={{ fontSize: '0.62rem', color: '#888', marginTop: '2px', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                                            {s.dept || s.loc || 'UNIMAS'}
+                                        <div style={{ fontSize: '0.6rem', color: '#888', marginTop: '2px', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                                            {s.dept || s.loc || 'UNIMAS'}{s.e ? ` • ${s.e}` : ''}
                                         </div>
                                     </div>
-                                    <div style={{ flexShrink: 0, textAlign: 'right' }}>
-                                        {s.courses?.length > 0 && (
-                                            <div style={{ fontSize: '0.6rem', color: 'var(--primary)', fontWeight: 'bold' }}>
+                                    {s.courses?.length > 0 && (
+                                        <div style={{ flexShrink: 0, textAlign: 'right', maxWidth: '85px' }}>
+                                            <div style={{ fontSize: '0.58rem', color: 'var(--primary)', fontWeight: 'bold', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
                                                 {s.courses.slice(0, 2).join(', ')}
                                             </div>
-                                        )}
-                                        <div style={{ fontSize: '0.58rem', color: '#666', marginTop: '2px' }}>{s.e || ''}</div>
-                                    </div>
+                                        </div>
+                                    )}
                                 </div>
                                 {isOpen && (
                                     <div style={{ padding: '12px', background: 'rgba(0,0,0,0.35)', borderTop: '1px solid var(--grid-line)', fontSize: '0.72rem', display: 'flex', flexDirection: 'column', gap: '8px' }}>

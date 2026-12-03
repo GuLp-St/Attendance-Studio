@@ -42,14 +42,14 @@ export const getStats = (sessions) => {
         colorClass = 'stat-good'; 
         barColor = '#0f0';
         const skipsLeft = Math.floor(present / 0.8 - total);
-        marginLabel = skipsLeft > 0 ? `${skipsLeft} skip${skipsLeft > 1 ? 's' : ''} buffer` : 'On 80% limit';
+        marginLabel = skipsLeft > 0 ? `${skipsLeft} skip buf` : 'At 80%';
     } else {
         if (percent >= 70) { 
             colorClass = 'stat-warn'; 
             barColor = 'var(--accent)'; 
         }
         const needed = Math.ceil((0.8 * total - present) / 0.2);
-        if (needed > 0) marginLabel = `Need ${needed} present for 80%`;
+        if (needed > 0) marginLabel = `+${needed} to 80%`;
     }
 
     return { text: `${percent}%`, class: colorClass, percent, barColor, present, total, marginLabel };
@@ -65,10 +65,10 @@ export const DashboardHeader = memo(function DashboardHeader({ user, onLogout, o
             <div
                 onClick={onOpenProfile}
                 title="View Profile"
-                style={{ display: 'flex', alignItems: 'center', gap: '15px', minWidth: 0, cursor: onOpenProfile ? 'pointer' : 'default' }}
+                style={{ display: 'flex', alignItems: 'center', gap: '10px', minWidth: 0, cursor: onOpenProfile ? 'pointer' : 'default' }}
             >
                 {/* Profile Picture */}
-                <div style={{ width: '50px', height: '50px', borderRadius: '50%', overflow: 'hidden', border: '2px solid var(--primary)', background: '#111', flexShrink: 0 }}>
+                <div style={{ width: 'clamp(40px, 10vw, 50px)', height: 'clamp(40px, 10vw, 50px)', borderRadius: '50%', overflow: 'hidden', border: '2px solid var(--primary)', background: '#111', flexShrink: 0 }}>
                     <img 
                         src={`https://studentphotos.unimas.my/${user.matric}.jpg`} 
                         alt="Profile" 
@@ -79,24 +79,24 @@ export const DashboardHeader = memo(function DashboardHeader({ user, onLogout, o
                 
                 {/* User Info */}
                 <div style={{ minWidth: 0 }}>
-                    <h2 className="glitch-text" style={{ fontSize: 'clamp(0.85rem, 3.5vw, 1.2rem)', margin: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'normal', wordBreak: 'break-word' }}>{user.name}</h2>
-                    <div style={{ fontSize: '0.8rem', color: 'var(--primary)', marginTop: '2px', fontWeight: 'bold' }}>{user.matric}</div>
+                    <h2 className="glitch-text" style={{ fontSize: 'clamp(0.8rem, 3.2vw, 1.15rem)', margin: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{user.name}</h2>
+                    <div style={{ fontSize: '0.75rem', color: 'var(--primary)', marginTop: '1px', fontWeight: 'bold' }}>{user.matric}</div>
                     
                     {/* Lazy Loaded Profile Data */}
                     {user.profile && (
-                        <div style={{ fontSize: '0.65rem', color: '#aaa', marginTop: '2px' }}>
+                        <div style={{ fontSize: '0.6rem', color: '#aaa', marginTop: '1px', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
                             {user.profile.namaProgramBi || '-'} • {user.profile.kodSesiSem || '-'}
                         </div>
                     )}
                 </div>
             </div>
             
-            <div className="header-actions" style={{ alignItems: 'center', flexShrink: 0, display: 'flex', gap: '6px' }}>
+            <div className="header-actions" style={{ alignItems: 'center', flexShrink: 0, display: 'flex', gap: '5px' }}>
                 {onOpenAcademics && (
                     <button
                         className="back-btn"
                         onClick={onOpenAcademics}
-                        style={{ borderColor: 'var(--primary)', color: 'var(--primary)', padding: '5px 10px', fontSize: '0.7rem', fontWeight: 'bold' }}
+                        style={{ borderColor: 'var(--primary)', color: 'var(--primary)', padding: '4px 8px', fontSize: '0.62rem', fontWeight: 'bold', whiteSpace: 'nowrap' }}
                     >
                         ACADEMICS
                     </button>
@@ -106,15 +106,15 @@ export const DashboardHeader = memo(function DashboardHeader({ user, onLogout, o
                     className="back-btn" 
                     title="Restart Tutorial"
                     onClick={onRestartTutorial}
-                    style={{ padding: '4px 8px', borderColor: 'transparent', background: 'transparent', boxShadow: 'none', display:'flex', alignItems:'center' }}
+                    style={{ padding: '4px', borderColor: 'transparent', background: 'transparent', boxShadow: 'none', display:'flex', alignItems:'center' }}
                 >
-                    <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" style={{ color: 'var(--text-dim)' }}>
+                    <svg xmlns="http://www.w3.org/2000/svg" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" style={{ color: 'var(--text-dim)' }}>
                         <circle cx="12" cy="12" r="10"/>
                         <line x1="12" y1="8" x2="12" y2="12"/>
                         <line x1="12" y1="16" x2="12.01" y2="16"/>
                     </svg>
                 </button>
-                <button className="back-btn" onClick={onLogout}>LOGOUT</button>
+                <button className="back-btn" onClick={onLogout} style={{ whiteSpace: 'nowrap' }}>LOGOUT</button>
             </div>
         </div>
     );
@@ -397,8 +397,8 @@ export const TimetableList = memo(function TimetableList({ timetable, courses, l
             </div>
 
             {viewMode === 'grid' ? (
-                <div style={{ flex: 1, minHeight: 0, overflow: 'auto', padding: '4px 10px 30px' }}>
-                    <div style={{ display: 'grid', gridTemplateColumns: `repeat(${gridDays.length}, minmax(135px, 1fr))`, gap: '8px', alignItems: 'start' }}>
+                <div style={{ flex: 1, minHeight: 0, overflowY: 'auto', padding: '4px 6px 30px' }}>
+                    <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(142px, 1fr))', gap: '8px', alignItems: 'start' }}>
                         {gridDays.map(day => {
                             const daySlots = timetable.filter(t => t.day === day).sort((a, b) => parseMinutes(a.start) - parseMinutes(b.start));
                             const isToday = day === currentDayStr;
@@ -471,15 +471,15 @@ export const TimetableList = memo(function TimetableList({ timetable, courses, l
                         boxShadow: '0 0 5px rgba(0, 243, 255, 0.4)', transition: 'top 0.5s linear', opacity: 0.8
                     }}>
                         <div style={{ 
-                            position: 'absolute', bottom: '2px', left: 0, width: '40px', textAlign: 'right',
-                            fontSize: '0.55rem', fontWeight: 'bold', color: 'var(--primary)',
-                            lineHeight: 1, textShadow: '0 0 4px #000', letterSpacing: '1px'
+                            position: 'absolute', bottom: '2px', left: 0, width: '34px', textAlign: 'right',
+                            fontSize: '0.5rem', fontWeight: 'bold', color: 'var(--primary)',
+                            lineHeight: 1, textShadow: '0 0 4px #000', letterSpacing: '0.5px'
                         }}>
                             {currentDayStr.substring(0,3)}
                         </div>
                         <div style={{ 
-                            position: 'absolute', top: '3px', left: 0, width: '40px', textAlign: 'right',
-                            fontSize: '0.45rem', fontWeight: 'bold', color: 'rgba(255,255,255,0.7)',
+                            position: 'absolute', top: '3px', left: 0, width: '34px', textAlign: 'right',
+                            fontSize: '0.42rem', fontWeight: 'bold', color: 'rgba(255,255,255,0.7)',
                             lineHeight: 1, textShadow: '0 0 4px #000', letterSpacing: '0px'
                         }}>
                             {liveTimeString}
@@ -549,11 +549,11 @@ export const TimetableList = memo(function TimetableList({ timetable, courses, l
                                             <div style={{ position: 'absolute', top: 0, left: 0, right: 0, height: '100%', background: 'linear-gradient(180deg, rgba(68, 170, 255, 0.1) 0%, transparent 100%)', zIndex: 0 }} />
                                         )}
                                         <div 
-                                            style={{ padding: '8px 10px', display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '10px', flexShrink: 0, position: 'relative', zIndex: 1 }}
+                                            style={{ padding: '8px', display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px', flexShrink: 0, position: 'relative', zIndex: 1 }}
                                             onClick={() => onExpand(t.gid)}
                                         >
-                                            <div style={{ display: 'flex', alignItems: 'center', gap: '12px', flex: 1, minWidth: 0 }}>
-                                                <div style={{ fontSize: '0.65rem', fontWeight: 'bold', color: 'var(--accent)', flexShrink: 0, whiteSpace: 'nowrap', display: 'flex', flexDirection: 'column', alignItems: 'center' }}>
+                                            <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flex: 1, minWidth: 0 }}>
+                                                <div style={{ fontSize: '0.62rem', fontWeight: 'bold', color: 'var(--accent)', flexShrink: 0, whiteSpace: 'nowrap', display: 'flex', flexDirection: 'column', alignItems: 'center' }}>
                                                     <div>
                                                         <span style={{ opacity: 0.8 }}>{renderTime(t.start)}</span>
                                                         <span className="desktop-meta" style={{ margin: '0 4px', color: 'rgba(255,255,255,0.3)' }}>-</span>
@@ -561,7 +561,7 @@ export const TimetableList = memo(function TimetableList({ timetable, courses, l
                                                     </div>
                                                 </div>
                                                 <div style={{ display: 'flex', flexDirection: 'column', flex: 1, minWidth: 0 }}>
-                                                    <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+                                                    <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' }}>
                                                         <span style={{ fontSize: 'clamp(0.7rem, 1.5vh, 0.8rem)', fontWeight: 'bold', color: '#fff', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{t.code}</span>
                                                         {isOngoing && (() => {
                                                             const live = liveClassStats?.[String(t.gid)];
@@ -597,11 +597,14 @@ export const TimetableList = memo(function TimetableList({ timetable, courses, l
                                                         })()}
                                                         <span className="desktop-meta" style={{ fontSize: '0.65rem', color: 'var(--text-dim)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{c?.name}</span>
                                                     </div>
-                                                    <div className="desktop-meta" style={{ fontSize: '0.6rem', color: '#888', textTransform: 'uppercase', marginTop: '2px', display: 'flex', flexWrap: 'wrap', gap: '6px', alignItems: 'center' }}>
-                                                        <span>{t.group} • {t.loc}</span>
+                                                    <div style={{ fontSize: '0.58rem', color: '#888', marginTop: '2px', display: 'flex', flexWrap: 'wrap', gap: '5px', alignItems: 'center' }}>
+                                                        <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', maxWidth: '100%' }}>
+                                                            {t.group}{t.loc ? ` • ${t.loc}` : ''}
+                                                        </span>
                                                         {(t.lecturers || c?.lecturers || []).slice(0, 2).map(l => (
                                                             <span
                                                                 key={l.staff_no || l.name}
+                                                                className="desktop-meta"
                                                                 onClick={(e) => {
                                                                     if (onOpenStaff && l.staff_no) {
                                                                         e.stopPropagation();

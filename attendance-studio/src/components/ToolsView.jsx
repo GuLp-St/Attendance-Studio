@@ -536,7 +536,7 @@ export default function ToolsView({ user, isVisible, onDeepNavChange, onUpdateAu
                         
                         {/* Registered courses list */}
                         {/* CourseHub Utility Actions */}
-                        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '8px', marginTop: '14px' }}>
+                        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '6px', marginTop: '12px' }}>
                             <button
                                 className="btn"
                                 onClick={() => {
@@ -546,13 +546,14 @@ export default function ToolsView({ user, isVisible, onDeepNavChange, onUpdateAu
                                 style={{
                                     borderColor: '#0f0',
                                     color: '#0f0',
-                                    padding: '9px 8px',
-                                    fontSize: '0.68rem',
+                                    padding: '9px 6px',
+                                    fontSize: 'clamp(0.58rem, 2.5vw, 0.7rem)',
                                     fontWeight: 'bold',
+                                    whiteSpace: 'nowrap',
                                     background: 'rgba(0, 255, 0, 0.04)'
                                 }}
                             >
-                                📚 BROWSE FACULTY
+                                BROWSE FACULTY
                             </button>
                             <button
                                 className="btn"
@@ -560,13 +561,14 @@ export default function ToolsView({ user, isVisible, onDeepNavChange, onUpdateAu
                                 style={{
                                     borderColor: 'var(--accent)',
                                     color: 'var(--accent)',
-                                    padding: '9px 8px',
-                                    fontSize: '0.68rem',
+                                    padding: '9px 6px',
+                                    fontSize: 'clamp(0.58rem, 2.5vw, 0.7rem)',
                                     fontWeight: 'bold',
+                                    whiteSpace: 'nowrap',
                                     background: 'rgba(255, 158, 0, 0.05)'
                                 }}
                             >
-                                🗓 DRAFT PLAN ({draftPlan.length})
+                                DRAFT PLAN ({draftPlan.length})
                             </button>
                         </div>
                         <button
@@ -580,13 +582,13 @@ export default function ToolsView({ user, isVisible, onDeepNavChange, onUpdateAu
                                 marginTop: '8px',
                                 borderColor: 'var(--primary)',
                                 color: 'var(--primary)',
-                                padding: '9px 12px',
-                                fontSize: '0.72rem',
+                                padding: '9px 10px',
+                                fontSize: 'clamp(0.62rem, 2.5vw, 0.72rem)',
                                 fontWeight: 'bold',
                                 background: 'rgba(0, 243, 255, 0.05)'
                             }}
                         >
-                            🏫 VACANT ROOM / EMPTY LAB FINDER
+                            VACANT ROOM / EMPTY LAB FINDER
                         </button>
 
                         {user?.courses?.length > 0 && (
@@ -628,9 +630,9 @@ export default function ToolsView({ user, isVisible, onDeepNavChange, onUpdateAu
                             const inDraft = draftPlan.some(x => String(x.id) === String(g.id));
                             return (
                             <div key={g.id} className="course-card" style={{padding: '10px 12px', marginBottom:'8px', display:'block', minHeight: 'auto', borderColor: clashes.length ? 'rgba(255, 85, 85, 0.5)' : inDraft ? 'var(--accent)' : 'var(--grid-line)'}} onClick={() => selectGroup(g)}>
-                                <div style={{display:'flex', justifyContent:'space-between', alignItems: 'center', gap: '8px'}}>
-                                    <span className="cc-code" style={{color:'#fff', marginBottom:0}}>{g.code} {g.group}</span>
-                                    <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+                                <div style={{display:'flex', justifyContent:'space-between', alignItems: 'center', gap: '6px', flexWrap: 'wrap'}}>
+                                    <span className="cc-code" style={{color:'#fff', marginBottom:0, minWidth: 0}}>{g.code} {g.group}</span>
+                                    <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexShrink: 0, marginLeft: 'auto' }}>
                                         <button
                                             className="btn"
                                             onClick={(e) => { e.stopPropagation(); toggleDraftGroup(g); }}
@@ -1011,12 +1013,12 @@ export default function ToolsView({ user, isVisible, onDeepNavChange, onUpdateAu
                     <div style={{ color: 'var(--primary)', fontWeight: 'bold', fontSize: '0.9rem', textAlign: 'center', marginBottom: '10px' }}>
                         VACANT ROOM / LAB FINDER
                     </div>
-                    <div style={{ display: 'flex', gap: '6px', marginBottom: '12px', flexWrap: 'wrap' }}>
+                    <div style={{ display: 'grid', gridTemplateColumns: '1fr auto', gap: '6px', marginBottom: '12px' }}>
                         <select
                             className="t-input"
                             value={roomFaculty}
                             onChange={e => { setRoomFaculty(e.target.value); loadVacantRooms(e.target.value, roomDay, roomTime); }}
-                            style={{ flex: 1, minWidth: '100px', padding: '6px', background: '#111', color: '#fff', fontSize: '0.72rem' }}
+                            style={{ gridColumn: '1 / -1', width: '100%', minWidth: 0, padding: '7px 8px', background: '#111', color: '#fff', fontSize: '0.72rem' }}
                         >
                             <option value="">All Faculties</option>
                             {(roomsData?.faculties || []).map(f => {
@@ -1029,7 +1031,7 @@ export default function ToolsView({ user, isVisible, onDeepNavChange, onUpdateAu
                             className="t-input"
                             value={roomDay}
                             onChange={e => { setRoomDay(e.target.value); loadVacantRooms(roomFaculty, e.target.value, roomTime); }}
-                            style={{ flex: 1, minWidth: '100px', padding: '6px', background: '#111', color: '#fff', fontSize: '0.72rem' }}
+                            style={{ width: '100%', minWidth: 0, padding: '7px 8px', background: '#111', color: '#fff', fontSize: '0.72rem' }}
                         >
                             <option value="">Today ({roomsData?.day || 'AUTO'})</option>
                             {['MONDAY', 'TUESDAY', 'WEDNESDAY', 'THURSDAY', 'FRIDAY'].map(d => <option key={d} value={d}>{d}</option>)}
@@ -1039,7 +1041,7 @@ export default function ToolsView({ user, isVisible, onDeepNavChange, onUpdateAu
                             className="t-input"
                             value={roomTime}
                             onChange={e => { setRoomTime(e.target.value); loadVacantRooms(roomFaculty, roomDay, e.target.value); }}
-                            style={{ padding: '6px', background: '#111', color: 'var(--primary)', fontSize: '0.72rem' }}
+                            style={{ padding: '7px 8px', background: '#111', color: 'var(--primary)', fontSize: '0.72rem', width: '115px' }}
                         />
                     </div>
                     {roomsLoading ? (

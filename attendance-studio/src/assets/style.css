@@ -14,6 +14,8 @@
 
 * { user-select: none; -webkit-tap-highlight-color: transparent; }
 input, textarea { user-select: auto; }
+select, input { min-width: 0; max-width: 100%; box-sizing: border-box; }
+html, body { overflow-x: hidden; max-width: 100%; }
 
 body {
     background-color: var(--bg-color);
@@ -537,11 +539,19 @@ button { font-family: inherit; }
 * { -ms-overflow-style: none; scrollbar-width: none; }
 
 /* Responsive */
-@media (max-width: 480px) {
-    .modal-box { width: 95%; padding: 0; }
+@media (max-width: 560px) {
+    .container { padding: 10px 10px; }
+    .nav-header { margin-bottom: 10px; padding-bottom: 8px; gap: 6px; align-items: center; }
+    .header-actions { gap: 5px; }
+    .back-btn { padding: 4px 8px; font-size: 0.68rem; }
+    .modal { padding: 10px; }
+    .modal-box { width: 100%; max-width: 100% !important; max-height: 92dvh; }
+    .modal-header { padding: 11px 14px; font-size: 0.85rem; }
+    .modal-body { padding: 12px; }
+    .timetable-grid { padding: 0 4px 40px 36px !important; }
     .admin-config-grid { grid-template-columns: 1fr; gap: 15px; }
     .ctrl-row { flex-wrap: wrap; }
-    .ctrl-row > input { min-width: 100px; flex: 1; }
+    .ctrl-row > input, .ctrl-row > select { min-width: 100px; flex: 1; }
     .ctrl-row .btn { flex-grow: 1; text-align: center; }
     .profile-grid { grid-template-columns: 1fr !important; }
     .p-full { grid-column: span 1; }
